@@ -1,0 +1,170 @@
+"""Configuration, read from $XDG_CONFIG_HOME/meetrec/config.toml."""
+import os
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+APP = "meetrec"
+
+
+def _xdg(var: str, fallback: str) -> Path:
+    return Path(os.environ.get(var) or os.path.expanduser(fallback)) / APP
+
+
+def config_dir() -> Path:
+    return _xdg("XDG_CONFIG_HOME", "~/.config")
+
+
+def state_dir() -> Path:
+    return _xdg("XDG_STATE_HOME", "~/.local/state")
+
+
+def data_dir() -> Path:
+    return _xdg("XDG_DATA_HOME", "~/.local/share")
+
+
+def config_path() -> Path:
+    return config_dir() / "config.toml"
+
+
+DEFAULT_MODEL = "qwen3.5:4b"
+
+DEFAULT_TOML = f"""\
+# Configuration for meetrec. Paths may start with ~.
+
+# Notes file that meeting minutes are appended to. The format follows the
+# extension (.org: org, .md: Markdown) unless notes_format is set.
+notes_file = "~/meetings/meetings.org"
+# notes_format = "org"          # or "markdown"
+
+# One folder per meeting (transcript.txt, summary.md, meta.json).
+meetings_dir = "~/meetings"
+
+# Recordings: <name>.wav while recording, <name>.opus afterwards.
+audio_dir = "~/meetings/audio"
+
+[audio]
+# "default" = the current PipeWire/Pulse default source, and the monitor of
+# the default output. `meetrec devices` lists exact names.
+mic = "default"
+system = "default"
+record_system = true
+opus_bitrate = "32k"
+
+[transcribe]
+model = "nemo-parakeet-tdt-0.6b-v3"
+# Empty: download from Hugging Face into its cache on first use.
+model_dir = ""
+quantization = "int8"
+# Transcribe during the meeting, so the transcript is ready right after it.
+live = true
+# How often (seconds) the audio collected so far is transcribed.
+live_interval_s = 60
+
+[summarise]
+ollama_url = "http://localhost:11434"
+model = "{DEFAULT_MODEL}"
+num_ctx = 32768
+# Transcripts longer than this many characters are summarised in parts.
+chunk_chars = 60000
+# Optional file with your own minutes instructions. It replaces the built-in
+# section layout (useful for other languages or formats).
+prompt_file = ""
+
+[statusbar]
+icon = "\\U000F036C"
+idle_color = "#888888"
+recording_color = "#ff1744"
+processing_color = "#ffea00"
+"""
+
+
+def _x(p: str) -> Path | None:
+    return Path(os.path.expanduser(p)) if p else None
+
+
+@dataclass
+class Config:
+    notes_file: Path
+    notes_format: str
+    meetings_dir: Path
+    audio_dir: Path
+    mic: str
+    system: str
+    record_system: bool
+    opus_bitrate: str
+    asr_model: str
+    asr_model_dir: Path | None
+    asr_quantization: str
+    live_transcribe: bool
+    live_interval_s: float
+    ollama_url: str
+    llm_model: str
+    num_ctx: int
+    chunk_chars: int
+    prompt_file: Path | None
+    bar_icon: str
+    bar_idle: str
+    bar_recording: str
+    bar_processing: str
+
+
+def notes_format_for(path: Path, explicit: str | None = None) -> str:
+    """'org' or 'markdown', from an explicit setting or the file extension."""
+    if explicit:
+        f = explicit.lower()
+        if f in ("md", "markdown"):
+            return "markdown"
+        if f == "org":
+            return "org"
+        raise ValueError(f"unknown notes_format '{explicit}' (use org or markdown)")
+    return "markdown" if path.suffix.lower() in (".md", ".markdown") else "org"
+
+
+def merge(base: dict, user: dict) -> dict:
+    out = {k: (dict(v) if isinstance(v, dict) else v) for k, v in base.items()}
+    for k, v in user.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k].update(v)
+        else:
+            out[k] = v
+    return out
+
+
+def from_dict(user: dict) -> Config:
+    d = merge(tomllib.loads(DEFAULT_TOML), user)
+    if "org_file" in user and "notes_file" not in user:  # older configs
+        d["notes_file"] = user["org_file"]
+    a, t, s, b = d["audio"], d["transcribe"], d["summarise"], d["statusbar"]
+    notes = _x(d["notes_file"])
+    return Config(
+        notes_file=notes,
+        notes_format=notes_format_for(notes, d.get("notes_format")),
+        meetings_dir=_x(d["meetings_dir"]),
+        audio_dir=_x(d["audio_dir"]),
+        mic=a["mic"],
+        system=a["system"],
+        record_system=bool(a["record_system"]),
+        opus_bitrate=a["opus_bitrate"],
+        asr_model=t["model"],
+        asr_model_dir=_x(t["model_dir"]),
+        asr_quantization=t["quantization"],
+        live_transcribe=bool(t["live"]),
+        live_interval_s=float(t["live_interval_s"]),
+        ollama_url=s["ollama_url"].rstrip("/"),
+        llm_model=s["model"],
+        num_ctx=int(s["num_ctx"]),
+        chunk_chars=int(s["chunk_chars"]),
+        prompt_file=_x(s["prompt_file"]),
+        bar_icon=b["icon"],
+        bar_idle=b["idle_color"],
+        bar_recording=b["recording_color"],
+        bar_processing=b["processing_color"],
+    )
+
+
+def load(path: Path | None = None) -> Config:
+    """Load the config; without a config file, the defaults are used."""
+    path = path or config_path()
+    user = tomllib.loads(path.read_text()) if path.exists() else {}
+    return from_dict(user)

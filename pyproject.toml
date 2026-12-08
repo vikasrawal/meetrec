@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "meetrec"
+version = "0.1.0"
+description = "Record meetings on Linux, transcribe and summarise them locally, and file the minutes in org or Markdown notes"
+readme = { file = "README.org", content-type = "text/plain" }
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+keywords = ["meeting", "minutes", "transcription", "speech-to-text", "ollama", "org-mode", "markdown"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+    "Topic :: Office/Business",
+]
+dependencies = [
+    "textual",
+    "onnx-asr[cpu,hub]",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.urls]
+# Fill in once the repository is published.
+Homepage = "https://github.com/OWNER/meetrec"
+Issues = "https://github.com/OWNER/meetrec/issues"
+
+[project.scripts]
+meetrec = "meetrec.cli:main"
+
+[tool.setuptools]
+packages = ["meetrec"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

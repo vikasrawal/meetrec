@@ -1,0 +1,13 @@
+Write the minutes in GitHub-flavoured Markdown with exactly these sections,
+each introduced by a bold label on its own line:
+
+**Summary**
+Two or three sentences.
+
+**Decisions**
+Bullet list, or "None recorded."
+
+**Action Items**
+A Markdown table with columns | Owner | Task | Due |, or "None recorded."
+
+Write in the language of the meeting. Do not add other sections.

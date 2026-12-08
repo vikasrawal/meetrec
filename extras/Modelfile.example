@@ -1,0 +1,11 @@
+# Use your own GGUF model file with meetrec.
+#
+#   ollama create my-minutes -f Modelfile.example
+#
+# then set  model = "my-minutes"  under [summarise] in
+# ~/.config/meetrec/config.toml. meetrec sends num_ctx itself, so you only
+# need the FROM line; the parameters below are optional defaults.
+
+FROM /path/to/model.gguf
+PARAMETER num_ctx 32768
+PARAMETER temperature 0.2

@@ -1,0 +1,370 @@
+#+TITLE: meetrec: local meeting recorder, transcriber and minute-taker
+#+STARTUP: overview
+
+* What it is
+=meetrec= records a meeting on your Linux desktop, transcribes it, writes
+minutes with a local language model, and appends them to your notes, either
+an org-mode file or a Markdown file. Everything runs on your own machine: no
+audio, transcript or summary is sent anywhere.
+
+#+begin_example
+  record ──────► transcribe ─────► summarise ─────► notes
+  ffmpeg         Parakeet TDT      Ollama           meetings.org
+  mic + system   0.6B v3 (ONNX)    (default         or meetings.md
+  audio          + Silero VAD      qwen3.5:4b)
+#+end_example
+
+- *Records both sides of a call:* your microphone, mixed with whatever your
+  computer plays (the remote participants in Zoom, Teams, Meet, Jitsi, …).
+- *Transcribes on the CPU* with NVIDIA's Parakeet TDT 0.6B v3, which covers
+  English and 24 other European languages. An hour of audio takes a few
+  minutes on a recent laptop.
+- *Writes minutes* (Summary, Key Decisions, an Action Items table,
+  Discussion Highlights) with any model you run in Ollama, and titles the
+  meeting if you didn't.
+- *Appends one entry per meeting* to your notes, linking to the transcript
+  and the compressed recording.
+- *Has three ways to drive it:* a command line, a terminal UI, and a
+  one-key / status-bar toggle.
+
+*Please note:* recording people may require their consent where you live.
+Tell the participants that you are recording.
+
+* Requirements
+- Linux with PipeWire (or PulseAudio) and its =pactl= tool
+- =ffmpeg= built with the PulseAudio input (distribution packages are)
+- [[https://ollama.com][Ollama]], running
+- =pandoc=, only if your notes are in org format
+- Python 3.11 or newer, and [[https://pipx.pypa.io][pipx]]
+- Optional: =notify-send= for desktop notifications; a systemd user session
+  for =meetrec toggle=
+- Disk: about 0.7 GB for the speech model and 2–4 GB for the language model
+
+| Distribution  | Install                                                                            |
+|---------------+------------------------------------------------------------------------------------|
+| Arch, Manjaro | =sudo pacman -S ffmpeg libpulse pandoc libnotify python-pipx ollama=                |
+| Debian/Ubuntu | =sudo apt install ffmpeg pulseaudio-utils pandoc libnotify-bin pipx=, Ollama from ollama.com |
+| Fedora        | =sudo dnf install ffmpeg pulseaudio-utils pandoc libnotify pipx=, Ollama from ollama.com |
+
+On Arch/Manjaro, =ollama-vulkan=, =ollama-cuda= or =ollama-rocm= use your
+GPU. Start the service with =sudo systemctl enable --now ollama=.
+
+* Installation
+#+begin_src sh
+pipx install git+https://github.com/OWNER/meetrec
+meetrec setup
+#+end_src
+
+=meetrec setup=:
+1. *Asks* where your notes file, transcripts and recordings should go. A
+   notes file ending in =.org= gives org entries; =.md= gives Markdown.
+2. *Writes* =~/.config/meetrec/config.toml=.
+3. *Checks* that ffmpeg, pactl, pandoc (for org), Ollama and the optional
+   tools are present, and says how to install what's missing.
+4. *Downloads* the speech model (from Hugging Face) and pulls the language
+   model with Ollama.
+
+| Option        | Meaning                                         |
+|---------------+-------------------------------------------------|
+| =--yes=, =-y= | Accept all defaults without asking              |
+| =--force=     | Replace an existing config file                 |
+| =--no-models= | Skip the model downloads                        |
+
+You can run =meetrec setup= again at any time to check your system. It keeps
+your config unless you pass =--force=.
+
+*From a local clone (development):*
+#+begin_src sh
+git clone https://github.com/OWNER/meetrec && cd meetrec
+pipx install --editable .
+pipx inject meetrec pytest && ~/.local/share/pipx/venvs/meetrec/bin/python -m pytest
+#+end_src
+
+* Quick start
+#+begin_src sh
+meetrec                        # terminal UI (same as `meetrec tui`)
+meetrec record "Weekly sync"   # record in the terminal; Ctrl-C stops and processes
+meetrec record                 # no subject: the model titles the meeting
+meetrec toggle                 # start/stop in the background (for a key or bar button)
+meetrec list                   # recorded meetings and their state
+#+end_src
+
+When processing finishes, the minutes are in your notes file and you get a
+desktop notification.
+
+* Commands
+All commands read the [[*Configuration][configuration]] first.
+=meetrec <command> --help= lists the options.
+
+** =meetrec= / =meetrec tui [--notes FILE]=
+Opens the [[*Terminal UI][terminal UI]].
+
+** =meetrec record [SUBJECT] [--mic MIC] [--system SYSTEM] [--no-system] [--notes FILE]=
+Records until you press =Ctrl-C=, showing a timer and level bars. It then
+transcribes, summarises and appends the entry.
+
+| Argument / option | Meaning                                                                                       |
+|-------------------+-----------------------------------------------------------------------------------------------|
+| =SUBJECT=         | Heading of the entry and part of the file names. If omitted, the model writes a title.        |
+| =--mic MIC=       | Microphone source (a name from =meetrec devices=). Default: =audio.mic=.                       |
+| =--system SYSTEM= | Output monitor to record (a name ending in =.monitor=). Default: =audio.system=.               |
+| =--no-system=     | Record the microphone only, for in-room meetings. Default: =audio.record_system=.              |
+| =--notes FILE=    | Append to this file instead of =notes_file=. =.md= means Markdown, anything else org.          |
+
+** =meetrec toggle [--notes FILE]=
+Starts a background recording or stops the running one, so you can bind it
+to a key or a status-bar button (see =extras/=).
+- *Idle:* starts =meetrec record= (no subject) as the systemd user unit
+  =meetrec-record=. Its log: =journalctl --user -u meetrec-record=.
+- *Recording:* stops it; processing follows.
+- *Processing:* only shows a "still being processed" notification.
+
+** =meetrec status [--polybar] [--follow]=
+Prints =idle=, =recording <name> <mm:ss>= or =processing <name>=.
+=--polybar= prints coloured text for polybar, and =--follow= prints a new
+line every second (polybar's =tail = true=). Only one recording can run at
+a time.
+
+** =meetrec process MEETING [--notes FILE]=
+Runs whatever stages of a meeting are not done yet: after a failure, or after
+deleting an output to redo it. =MEETING= is a name from =meetrec list= or a
+meeting folder. See [[*Failures and reruns][Failures and reruns]].
+
+** =meetrec devices=
+Lists audio sources and shows what =default= resolves to. =mic= entries are
+inputs; =system= entries are output monitors.
+
+** =meetrec list=
+Lists meetings, newest first: =recorded=, =transcribed=, =summarised= or
+=in notes=.
+
+** =meetrec setup [--yes] [--force] [--no-models]=
+See [[*Installation][Installation]].
+
+* Terminal UI
+#+begin_example
+┌ meetrec ─ record · transcribe · summarise · notes ─────────────────────────┐
+│ Subject [Leave blank to let the LLM choose a title     ] │ Meetings          │
+│ [x] Mic     [ Built-in microphone                   ▼]   │ ● 2026-12-07_1537 │
+│ [x] System  [ Headset (monitor)                     ▼]   │ ○ 2026-12-07_1012 │
+│ [● Record]              00:12:34                         │                   │
+│ mic    ████████████░░░░░░░░                              │                   │
+│ system ██████░░░░░░░░░░░░░░                              │                   │
+│ ● Recording  ◐ Transcribing  ○ Summarising  ○ Added…     │[Reprocess selected]│
+│ log …                                                    │                   │
+└ ^r Start/stop  ^q Quit ────────────────────────────────────────────────────┘
+#+end_example
+
+- =Ctrl+R= or the button starts and stops recording; =Ctrl+Q= quits.
+- *Stages:* ○ pending, ◐ running, ● done, ✗ failed.
+- *Meetings list:* ● already in your notes, ○ not yet. "Reprocess selected"
+  resumes the highlighted meeting.
+- *Quitting while recording* keeps the files but doesn't process them; run
+  =meetrec process <name>= afterwards.
+
+* Status bar and key binding
+=extras/= contains:
+
+| File                  | Purpose                                                       |
+|-----------------------+---------------------------------------------------------------|
+| =polybar-meetrec.ini= | Polybar button: click to start/stop, shows a timer            |
+| =i3-meetrec.conf=     | i3/sway key binding for =meetrec toggle=                       |
+| =Modelfile.example=   | Use your own GGUF model with Ollama                           |
+| =prompt-example.txt=  | Example =prompt_file= with a shorter minutes layout           |
+
+The polybar icon is a Nerd Font glyph. Change =statusbar.icon= if your bar
+font doesn't have it.
+
+* Configuration
+=~/.config/meetrec/config.toml= (=$XDG_CONFIG_HOME/meetrec/=), written by
+=meetrec setup=. Keys you leave out keep their defaults.
+
+#+begin_src toml
+notes_file   = "~/meetings/meetings.org"
+# notes_format = "org"          # or "markdown"; default: from the extension
+meetings_dir = "~/meetings"
+audio_dir    = "~/meetings/audio"
+
+[audio]
+mic           = "default"
+system        = "default"
+record_system = true
+opus_bitrate  = "32k"
+
+[transcribe]
+model        = "nemo-parakeet-tdt-0.6b-v3"
+model_dir    = ""
+quantization = "int8"
+live            = true
+live_interval_s = 60
+
+[summarise]
+ollama_url  = "http://localhost:11434"
+model       = "qwen3.5:4b"
+num_ctx     = 32768
+chunk_chars = 60000
+prompt_file = ""
+
+[statusbar]
+icon             = "\U000F036C"
+idle_color       = "#888888"
+recording_color  = "#ff1744"
+processing_color = "#ffea00"
+#+end_src
+
+| Key                       | Meaning                                                                                                   |
+|---------------------------+-----------------------------------------------------------------------------------------------------------|
+| =notes_file=              | File that entries are appended to                                                                          |
+| =notes_format=            | =org= or =markdown=. If unset, =.md=/=.markdown= means Markdown, anything else org                          |
+| =meetings_dir=            | One folder per meeting: transcript, summary, metadata                                                     |
+| =audio_dir=               | Recordings: =<name>.wav= while recording, =<name>.opus= afterwards                                         |
+| =audio.mic=               | Microphone; =default= is the current default source                                                       |
+| =audio.system=            | System audio; =default= is the monitor of the current default output                                       |
+| =audio.record_system=     | Record system audio by default (=--no-system= turns it off for one recording)                             |
+| =audio.opus_bitrate=      | Bitrate of the kept recording; =32k= is about 15 MB per hour                                               |
+| =transcribe.model=        | onnx-asr model name                                                                                       |
+| =transcribe.model_dir=    | Local model folder. Empty: download from Hugging Face into its cache                                      |
+| =transcribe.quantization= | ONNX variant (=int8= is fast and small)                                                                   |
+| =transcribe.live=         | Transcribe during the meeting (see [[*Live transcription][Live transcription]])                                            |
+| =transcribe.live_interval_s= | Seconds between live transcription rounds                                                             |
+| =summarise.ollama_url=    | Ollama server                                                                                             |
+| =summarise.model=         | Ollama model. Any instruction-following model works; larger ones write better minutes                     |
+| =summarise.num_ctx=       | Context window sent to Ollama                                                                             |
+| =summarise.chunk_chars=   | Longer transcripts (about 1.5 hours at the default) are summarised in parts, then combined                |
+| =summarise.prompt_file=   | Your own minutes instructions, replacing the built-in layout (e.g. other sections or a fixed language)     |
+| =statusbar.*=             | Icon and colours for =meetrec status --polybar=                                                           |
+
+Older configs with =org_file= instead of =notes_file= still work.
+
+* Files
+A meeting's /name/ is =<YYYY-MM-DD>_<HHMM>_<subject-slug>=, e.g.
+=2026-12-07_1537_weekly-sync=. Without a subject the slug is =meeting=. A
+name that is already taken gets =-2=, =-3=, ….
+
+| Path                         | Contents                                                       |
+|------------------------------+----------------------------------------------------------------|
+| =<meetings_dir>/<name>/meta.json=      | Metadata and stage state                              |
+| =<meetings_dir>/<name>/transcript.txt= | One line per speech segment: =[mm:ss] text=           |
+| =<meetings_dir>/<name>/summary.md=     | The minutes in Markdown                               |
+| =<audio_dir>/<name>.wav=               | Raw recording; removed once the Opus file exists      |
+| =<audio_dir>/<name>.opus=              | Kept recording                                        |
+| =~/.local/state/meetrec/status.json=   | Recording state for =status= and =toggle=             |
+
+=meta.json= fields: =subject=, =llm_title=, =start=, =end=, =duration_s=,
+=mic=, =system=, =exported= (=true= once appended) and =notes_file=.
+
+* Notes formats
+** Org
+#+begin_example
+ * Weekly sync
+:PROPERTIES:
+:MEETING_START: <2026-12-07 Mon 15:37>
+:MEETING_END: <2026-12-07 Mon 15:54>
+:TRANSCRIPT: [[file:~/meetings/2026-12-07_1537_weekly-sync/transcript.txt]]
+:AUDIO: [[file:~/meetings/audio/2026-12-07_1537_weekly-sync.opus]]
+:END:
+*Summary*
+
+…
+
+*Action Items*
+
+| Owner | Task | Due |
+|-------+------+-----|
+| …     | …    | …   |
+#+end_example
+
+The entry is a top-level heading at the end of the file. Org agenda may not
+show timestamps that are only in a property drawer.
+
+** Markdown
+#+begin_example
+## Weekly sync
+
+- **Start:** 2026-12-07 15:37
+- **End:** 2026-12-07 15:54
+- **Transcript:** [transcript.txt](</home/you/meetings/2026-12-07_1537_weekly-sync/transcript.txt>)
+- **Audio:** [2026-12-07_1537_weekly-sync.opus](</home/you/meetings/audio/2026-12-07_1537_weekly-sync.opus>)
+
+**Summary**
+
+…
+#+end_example
+
+Headings in the minutes are pushed below the entry's =##= heading. No
+pandoc is needed.
+
+* Live transcription
+With =transcribe.live = true= (the default), meetrec transcribes while you
+record: about once a minute it transcribes the audio collected so far, up
+to a quiet moment a few seconds before the end. When you stop, only the
+last stretch is left, so the transcript is ready within seconds instead of
+several minutes after a long meeting. Progress is written to
+=transcript.partial.txt= in the meeting folder during the meeting.
+
+This costs a short burst of CPU each minute while recording. If live
+transcription fails for any reason, it switches itself off and the
+recording is transcribed after the meeting as usual. Set =live = false= to
+always transcribe afterwards.
+
+* Failures and reruns
+Each stage is skipped when its output already exists:
+
+| Stage      | Skipped when                          |
+|------------+---------------------------------------|
+| transcribe | =transcript.txt= exists               |
+| compress   | there is no =.wav= left               |
+| summarise  | =summary.md= exists                   |
+| notes      | =meta.json= has ="exported": true=    |
+
+After an error, fix the cause and run =meetrec process <name>= (or
+"Reprocess selected" in the TUI). Nothing is appended twice.
+
+- *Redo the minutes:* delete =summary.md=, set ="exported": false=, then
+  =meetrec process <name>=. Remove the old entry by hand.
+- *Append to another file:* set ="exported": false=, then
+  =meetrec process <name> --notes FILE=.
+- *Redo the transcript:* delete =transcript.txt=; the Opus file is decoded
+  again.
+
+* Troubleshooting
+| Symptom                                    | Fix                                                                                  |
+|--------------------------------------------+--------------------------------------------------------------------------------------|
+| =cannot reach Ollama at …=                 | Start Ollama (=systemctl enable --now ollama=), then =meetrec process <name>=         |
+| =Ollama returned 404 … not found=          | =ollama pull <model>= or =meetrec setup=                                             |
+| System-audio level stays empty             | Sound plays through another output: choose its monitor (=meetrec devices=, TUI, =--system=) |
+| =recording failed (ffmpeg exit …)=         | Wrong source name or unplugged device; check =meetrec devices=                        |
+| =transcript is empty: nothing was recognised= | Wrong or muted microphone; watch the level bars                                    |
+| =Got invalid dimensions … Expected: 128=   | A local =model_dir= without =config.json=; empty =model_dir= to use the download     |
+| =meetrec toggle= does nothing              | It needs a systemd user session; use =meetrec record= in a terminal instead           |
+| Minutes in the wrong language or layout    | Use a larger model, or set =summarise.prompt_file=                                    |
+| Summaries are slow; =ollama ps= says =100% CPU= | Ollama ignores integrated GPUs by default. See [[*Using an integrated GPU][Using an integrated GPU]] |
+
+** Using an integrated GPU
+Ollama skips integrated Intel and AMD GPUs unless =OLLAMA_IGPU_ENABLE=1= is
+set. Its log then says =dropping integrated GPU=. With a Vulkan build of
+Ollama (e.g. =ollama-vulkan= on Arch), turn it on for the system service:
+
+#+begin_src sh
+sudo mkdir -p /etc/systemd/system/ollama.service.d
+printf '[Service]\nEnvironment="OLLAMA_IGPU_ENABLE=1"\n' | \
+  sudo tee /etc/systemd/system/ollama.service.d/igpu.conf
+sudo systemctl daemon-reload && sudo systemctl restart ollama
+#+end_src
+
+Check with =journalctl -u ollama | grep "inference compute"= (it should
+name your GPU) and with =ollama ps= while a summary runs. =meetrec setup=
+also reports whether the model runs on the GPU.
+
+* Models and licences
+- *Speech:* [[https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3][NVIDIA Parakeet TDT 0.6B v3]], CC-BY-4.0, in the ONNX
+  export [[https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx][istupakov/parakeet-tdt-0.6b-v3-onnx]], run with [[https://github.com/istupakov/onnx-asr][onnx-asr]].
+- *Voice activity:* [[https://github.com/snakers4/silero-vad][Silero VAD]], MIT.
+- *Language model:* whatever you configure. The default =qwen3.5:4b= is
+  Apache-2.0.
+
+* Licence
+meetrec is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option)
+any later version. See =LICENSE=.
