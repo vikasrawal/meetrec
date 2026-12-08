@@ -60,3 +60,22 @@ def test_gpu_share():
     assert gpu_share(ps, "mine") == 0.0
     assert gpu_share(ps, "other") is None
     assert gpu_share([{"name": "x:latest", "size": 0}], "x") is None
+
+
+def test_polybar_styles():
+    import time
+    from meetrec import config, status
+    rec = {"state": "recording", "start_ts": time.time() - 65}
+    proc, idle = {"state": "processing"}, {"state": "idle"}
+    full = config.from_dict({"statusbar": {"icon": "I"}})
+    assert full.bar_style == "full"
+    assert status.polybar_text(full, rec) == "%{F#ff1744}I ● 01:05%{F-}"
+    assert status.polybar_text(full, proc) == "%{F#ffea00}I summarising…%{F-}"
+    d = config.from_dict({"statusbar": {"icon": "I", "style": "discreet",
+                                        "recording_color": "#b0b0b0",
+                                        "processing_color": "#5f9e6e",
+                                        "idle_color": "#474747"}})
+    assert status.polybar_text(d, rec) == "%{F#b0b0b0}I 01:05%{F-}"
+    assert status.polybar_text(d, proc) == "%{F#5f9e6e}I%{F-}"
+    assert status.polybar_text(d, idle) == "%{F#474747}I%{F-}"
+    assert config.from_dict({"statusbar": {"style": "bogus"}}).bar_style == "full"

@@ -175,6 +175,16 @@ See [[*Installation][Installation]].
 The polybar icon is a Nerd Font glyph. Change =statusbar.icon= if your bar
 font doesn't have it.
 
+If you'd rather people nearby didn't notice that you are recording, use the
+discreet style with muted colours:
+
+#+begin_src toml
+[statusbar]
+style            = "discreet"
+recording_color  = "#b0b0b0"
+processing_color = "#5f9e6e"
+#+end_src
+
 * Configuration
 =~/.config/meetrec/config.toml= (=$XDG_CONFIG_HOME/meetrec/=), written by
 =meetrec setup=. Keys you leave out keep their defaults.
@@ -206,6 +216,7 @@ chunk_chars = 60000
 prompt_file = ""
 
 [statusbar]
+style            = "full"
 icon             = "\U000F036C"
 idle_color       = "#888888"
 recording_color  = "#ff1744"
@@ -232,6 +243,7 @@ processing_color = "#ffea00"
 | =summarise.num_ctx=       | Context window sent to Ollama                                                                             |
 | =summarise.chunk_chars=   | Longer transcripts (about 1.5 hours at the default) are summarised in parts, then combined                |
 | =summarise.prompt_file=   | Your own minutes instructions, replacing the built-in layout (e.g. other sections or a fixed language)     |
+| =statusbar.style=         | =full= (dot, timer, "summarising…") or =discreet= (icon colour and a small timer only)                    |
 | =statusbar.*=             | Icon and colours for =meetrec status --polybar=                                                           |
 
 Older configs with =org_file= instead of =notes_file= still work.
@@ -306,6 +318,33 @@ This costs a short burst of CPU each minute while recording. If live
 transcription fails for any reason, it switches itself off and the
 recording is transcribed after the meeting as usual. Set =live = false= to
 always transcribe afterwards.
+
+* Changing the summary model
+To get a newer version of the model you already use, pull it again:
+=ollama pull qwen3.5:4b=. The config doesn't change.
+
+To switch to another model:
+
+1. Download it: =ollama pull <model>= (names are on
+   [[https://ollama.com/library][ollama.com/library]]).
+2. Set it in =~/.config/meetrec/config.toml=:
+   #+begin_src toml
+   [summarise]
+   model = "qwen3.5:9b"
+   #+end_src
+3. Run =meetrec setup=. It keeps your config, downloads the model if it
+   is missing, and reports how much of it runs on the GPU.
+4. Optionally remove the old one: =ollama rm <old-model>=.
+
+The next recording or =meetrec process= uses the new model. A running TUI
+or status-bar button reads the config only when it starts, so restart it.
+
+- Larger models write better minutes but are slower and need more memory.
+- =num_ctx= also costs memory; lower it if =meetrec setup= says the model
+  does not fit fully on the GPU.
+- Any instruction-following chat model works. Models that "think" are fine
+  too: meetrec turns thinking off.
+- To use a GGUF file of your own, see =extras/Modelfile.example=.
 
 * Failures and reruns
 Each stage is skipped when its output already exists:

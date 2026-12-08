@@ -63,6 +63,12 @@ def _elapsed(st: dict) -> str:
 
 def polybar_text(cfg: Config, st: dict) -> str:
     icon = cfg.bar_icon
+    if cfg.bar_style == "discreet":
+        if st["state"] == "recording":
+            return f"%{{F{cfg.bar_recording}}}{icon} {_elapsed(st)}%{{F-}}"
+        if st["state"] == "processing":
+            return f"%{{F{cfg.bar_processing}}}{icon}%{{F-}}"
+        return f"%{{F{cfg.bar_idle}}}{icon}%{{F-}}"
     if st["state"] == "recording":
         return f"%{{F{cfg.bar_recording}}}{icon} ● {_elapsed(st)}%{{F-}}"
     if st["state"] == "processing":

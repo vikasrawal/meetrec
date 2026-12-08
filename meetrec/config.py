@@ -72,6 +72,9 @@ chunk_chars = 60000
 prompt_file = ""
 
 [statusbar]
+# "full": "● mm:ss" while recording, "summarising…" while processing.
+# "discreet": only the icon colour changes, plus a small timer while recording.
+style = "full"
 icon = "\\U000F036C"
 idle_color = "#888888"
 recording_color = "#ff1744"
@@ -103,6 +106,7 @@ class Config:
     num_ctx: int
     chunk_chars: int
     prompt_file: Path | None
+    bar_style: str
     bar_icon: str
     bar_idle: str
     bar_recording: str
@@ -156,6 +160,7 @@ def from_dict(user: dict) -> Config:
         num_ctx=int(s["num_ctx"]),
         chunk_chars=int(s["chunk_chars"]),
         prompt_file=_x(s["prompt_file"]),
+        bar_style=b["style"] if b["style"] in ("full", "discreet") else "full",
         bar_icon=b["icon"],
         bar_idle=b["idle_color"],
         bar_recording=b["recording_color"],
