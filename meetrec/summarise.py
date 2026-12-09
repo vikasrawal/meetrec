@@ -9,6 +9,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from . import vocab
 from .config import Config
 
 SYSTEM = """You are an assistant that writes concise, accurate meeting minutes \
@@ -241,6 +242,9 @@ def summarise(cfg: Config, transcript: str, want_title: bool, log=print,
     instructions = (TITLE + "\n\n" if want_title else "") + minutes_format(cfg)
     if lang:
         instructions += "\n\n" + KEEP_LABELS
+    terms = vocab.prompt_note(vocab.glossary(cfg))
+    if terms:
+        system += " " + terms
     log(f"Summary model: {describe(cfg)}")
     if len(transcript) <= cfg.chunk_chars:
         log("Summarising…")

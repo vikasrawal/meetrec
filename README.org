@@ -290,6 +290,8 @@ marker_custom_color  = "#e0a040"
 | =summarise.model=         | Ollama model or the API provider's model name. Larger models write better minutes                          |
 | =summarise.num_ctx=       | Context window sent to Ollama (Ollama only)                                                               |
 | =summarise.chunk_chars=   | Longer transcripts (about 1.5 hours at the default) are summarised in parts, then combined                |
+| =summarise.glossary_file= | Names and terms for the LLM, one per line. Default: =glossary.txt= in the config folder |
+| =transcribe.corrections_file= | Transcript fixes, one =wrong => right= per line. Default: =corrections.txt= in the config folder |
 | =summarise.language=      | Language of the minutes: =""= (default) for the language of the meeting, or e.g. ="English"=. Section headings stay in English |
 | =summarise.prompt_file=   | Your own minutes instructions, replacing the built-in layout (e.g. other sections or a fixed language)     |
 | =statusbar.style=         | =full= (dot, timer, "summarising…") or =discreet= (icon colour and a small timer only)                    |
@@ -528,6 +530,44 @@ or status-bar button reads the config only when it starts, so restart it.
   too: meetrec turns thinking off.
 - To use a GGUF file of your own, see =extras/Modelfile.example=.
 
+* Names and technical terms
+The speech model often misspells names and specialised terms. Two optional
+plain text files in the config folder (=~/.config/meetrec/=) help:
+
+*=glossary.txt=*: names and terms the minutes should spell correctly, one
+per line. They are given to the LLM, which recognises misheard versions
+("Deepak Meta") and writes the right spelling ("Deepak Mehta") in the
+minutes. The transcript itself is not changed.
+
+#+begin_example
+# People
+Vikas Rawal
+Deepak Mehta
+# Terms
+NABARD
+PLFS
+Kisan Credit Card
+#+end_example
+
+*=corrections.txt=*: mistakes the speech model makes again and again, one
+=wrong => right= per line. They are fixed in the transcript itself, so the
+linked transcript, the minutes and transcript-only notes all get the right
+words. Matching ignores case and extra spaces and only replaces whole words
+(=Vicus= matches "vicus" but not "Vicuses"). The uncorrected transcript is
+kept next to it as =transcript.raw.txt=.
+
+#+begin_example
+Vicus => Vikas
+pee LFS => PLFS
+nab ard => NABARD
+#+end_example
+
+Lines starting with =#= are comments. Both files are read afresh for each
+meeting, so new entries apply to the next one. To apply them to a meeting
+that is already processed, redo its minutes (see [[*Failures and reruns][Failures and reruns]]): the
+corrections are reapplied from =transcript.raw.txt=. Other locations can be
+set with =summarise.glossary_file= and =transcribe.corrections_file=.
+
 * Failures and reruns
 Each stage is skipped when its output already exists:
 
@@ -558,6 +598,7 @@ After an error, fix the cause and run =meetrec process <name>= (or
 | =transcript is empty: nothing was recognised= | Wrong or muted microphone; watch the level bars                                    |
 | =Got invalid dimensions … Expected: 128=   | A local =model_dir= without =config.json=; empty =model_dir= to use the download     |
 | =meetrec toggle= does nothing              | It needs a systemd user session; use =meetrec record= in a terminal instead           |
+| Names and terms misspelled                 | Add them to =glossary.txt=, and recurring mistakes to =corrections.txt= (see [[*Names and technical terms][Names and technical terms]]) |
 | Minutes in the wrong language or layout    | Set =summarise.language= (or =--language=), use a larger model, or set =summarise.prompt_file= |
 | Summaries are slow; =ollama ps= says =100% CPU= | Ollama ignores integrated GPUs by default. See [[*Using an integrated GPU][Using an integrated GPU]] |
 

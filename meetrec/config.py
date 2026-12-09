@@ -66,6 +66,9 @@ quantization = "int8"
 live = true
 # How often (seconds) the audio collected so far is transcribed.
 live_interval_s = 60
+# Fixes for recurring transcription mistakes, one "wrong => right" per line.
+# Empty: corrections.txt in the config folder (if it exists).
+corrections_file = ""
 
 [summarise]
 # "ollama": a local Ollama (the default). "openai": any OpenAI-compatible API
@@ -90,6 +93,9 @@ chunk_chars = 60000
 # Language of the minutes: "" = the language of the meeting, or a fixed one
 # such as "English" or "German" (section headings stay in English).
 language = ""
+# Names and terms the minutes should spell correctly, one per line.
+# Empty: glossary.txt in the config folder (if it exists).
+glossary_file = ""
 # Optional file with your own minutes instructions. It replaces the built-in
 # section layout (useful for other languages or formats).
 prompt_file = ""
@@ -139,6 +145,8 @@ class Config:
     num_ctx: int
     chunk_chars: int
     prompt_file: Path | None
+    glossary_file: Path | None
+    corrections_file: Path | None
     summary_language: str
     bar_style: str
     bar_icon: str
@@ -209,6 +217,8 @@ def from_dict(user: dict) -> Config:
         num_ctx=int(s["num_ctx"]),
         chunk_chars=int(s["chunk_chars"]),
         prompt_file=_x(s["prompt_file"]),
+        glossary_file=_x(s["glossary_file"]) or config_dir() / "glossary.txt",
+        corrections_file=_x(t["corrections_file"]) or config_dir() / "corrections.txt",
         summary_language=str(s["language"]).strip(),
         bar_style=b["style"] if b["style"] in ("full", "discreet") else "full",
         bar_icon=b["icon"],

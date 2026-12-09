@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import audio, live, notes, osdep, summarise, transcribe
+from . import audio, live, notes, osdep, summarise, transcribe, vocab
 from .config import Config, notes_format_for
 from .meeting import Meeting
 
@@ -134,7 +134,9 @@ def process(cfg: Config, m: Meeting, notes_file: Path | None = None,
         else:
             raise FileNotFoundError(f"no audio for {m.name} in {cfg.audio_dir}")
         log(f"Transcript: {n} segments → {m.transcript_path}")
+        raw_transcript_path(m).unlink(missing_ok=True)  # stale from an earlier run
         stage("transcribe", "done")
+    correct_transcript(cfg, m, log)
 
     # Compress the recording once it has been transcribed.
     if m.wav_path.exists():
@@ -203,6 +205,32 @@ def process(cfg: Config, m: Meeting, notes_file: Path | None = None,
     if delete:
         delete_meeting_files(cfg, m, log)
     return meta
+
+
+def raw_transcript_path(m: Meeting) -> Path:
+    return m.transcript_path.with_name("transcript.raw.txt")
+
+
+def correct_transcript(cfg: Config, m: Meeting, log=print) -> int:
+    """Apply corrections.txt to the transcript; keep the original as transcript.raw.txt.
+
+    Always starts from the raw copy, so corrections added later take effect
+    when the meeting is processed again.
+    """
+    pairs = vocab.corrections(cfg, warn=log)
+    if not pairs or not m.transcript_path.exists():
+        return 0
+    raw = raw_transcript_path(m)
+    if not raw.exists():
+        shutil.copy2(m.transcript_path, raw)
+    text, n = vocab.apply(raw.read_text(), pairs)
+    if text != m.transcript_path.read_text():
+        tmp = m.transcript_path.with_suffix(".txt.tmp")
+        tmp.write_text(text)
+        tmp.replace(m.transcript_path)
+    if n:
+        log(f"Corrected {n} word{'s' if n != 1 else ''} in the transcript")
+    return n
 
 
 def notify(summary: str, body: str = ""):
