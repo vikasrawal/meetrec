@@ -46,18 +46,23 @@ def test_build_markdown():
     assert "- **Start:** 2026-12-07 15:37" in lines
     assert "- **Transcript:** [transcript.txt](</m/a b/transcript.txt>)" in lines
     assert not any(line.startswith("- **Audio:**") for line in lines)
-    assert "| Anna | Draft | Friday |" in lines
+    assert "### Action Items" in lines
+    i = lines.index("#### Draft")
+    assert lines[i + 2:i + 4] == ["- **Assignee:** Anna", "- **Due:** Friday"]
 
 
 @pytest.mark.skipif(not shutil.which("pandoc"), reason="pandoc not installed")
-def test_build_org_has_drawer_and_table():
+def test_build_org_has_drawer_and_headings():
     entry = notes.build_org(None, START, END, Path("/m/t.txt"), Path("/a/x.opus"), SUMMARY)
     lines = entry.splitlines()
     assert lines[0] == "* Untitled meeting"
     assert lines[1] == ":PROPERTIES:"
     assert ":MEETING_START: <2026-12-07 Mon 15:37>" in lines
     assert ":AUDIO: [[file:/a/x.opus]]" in lines
-    assert any(line.startswith("| Anna") for line in lines)
+    i = lines.index("*** Draft")
+    assert lines[i:i + 5] == ["*** Draft", ":PROPERTIES:", ":ASSIGNEE: Anna",
+                              ":DUE: Friday", ":END:"]
+    assert "** Summary" in lines and "A short meeting." in lines
 
 
 @pytest.mark.parametrize("fmt", ["org", "markdown"])

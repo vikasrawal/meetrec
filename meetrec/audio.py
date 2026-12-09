@@ -1,4 +1,5 @@
 """Audio devices (PipeWire via pactl) and the ffmpeg recorder."""
+import json
 import math
 import subprocess
 import threading
@@ -35,6 +36,65 @@ def resolve_mic(spec: str) -> str:
 
 def resolve_system(spec: str) -> str:
     return _pactl("get-default-sink") + ".monitor" if spec == "default" else spec
+
+
+# --------------------------------------------------- saved device choice
+# Chosen with `meetrec pick` (e.g. from the status bar) and kept until
+# changed. None means "use the configured device" (normally the default).
+
+def choice_path():
+    from .config import state_dir
+    return state_dir() / "devices.json"
+
+
+def load_choice() -> dict:
+    try:
+        d = json.loads(choice_path().read_text())
+    except (FileNotFoundError, json.JSONDecodeError):
+        d = {}
+    return {"mic": d.get("mic") or None, "system": d.get("system") or None}
+
+
+def save_choice(mic: str | None, system: str | None):
+    p = choice_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"mic": mic, "system": system}))
+    tmp.replace(p)
+
+
+def uses_default() -> bool:
+    c = load_choice()
+    return c["mic"] is None and c["system"] is None
+
+
+def choose_devices(cfg, mic: str | None = None, system: str | None = None,
+                   want_system: bool = True, sources=None):
+    """Devices for the next recording: (mic, system or None, warnings).
+
+    Precedence: explicit arguments, then the saved choice, then the config.
+    A saved device that isn't connected falls back to the configured one.
+    """
+    choice = load_choice()
+    warnings = []
+    names = None
+
+    def pick(explicit, saved, configured, resolve, what):
+        nonlocal names
+        if explicit:
+            return resolve(explicit)
+        if saved:
+            if names is None:
+                names = {n for n, _ in (sources if sources is not None else list_sources())}
+            if saved in names:
+                return saved
+            warnings.append(f"chosen {what} {saved} not found, using the default")
+        return resolve(configured)
+
+    mic_name = pick(mic, choice["mic"], cfg.mic, resolve_mic, "microphone")
+    sys_name = (pick(system, choice["system"], cfg.system, resolve_system, "output")
+                if want_system else None)
+    return mic_name, sys_name, warnings
 
 
 def rms_db(samples: np.ndarray) -> float:

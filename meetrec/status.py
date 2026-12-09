@@ -4,6 +4,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from .audio import uses_default
 from .config import Config, state_dir
 
 UNIT = "meetrec-record"
@@ -62,18 +63,23 @@ def _elapsed(st: dict) -> str:
 
 
 def polybar_text(cfg: Config, st: dict) -> str:
-    icon = cfg.bar_icon
-    if cfg.bar_style == "discreet":
-        if st["state"] == "recording":
-            return f"%{{F{cfg.bar_recording}}}{icon} {_elapsed(st)}%{{F-}}"
-        if st["state"] == "processing":
-            return f"%{{F{cfg.bar_processing}}}{icon}%{{F-}}"
-        return f"%{{F{cfg.bar_idle}}}{icon}%{{F-}}"
+    discreet = cfg.bar_style == "discreet"
     if st["state"] == "recording":
-        return f"%{{F{cfg.bar_recording}}}{icon} ● {_elapsed(st)}%{{F-}}"
-    if st["state"] == "processing":
-        return f"%{{F{cfg.bar_processing}}}{icon} summarising…%{{F-}}"
-    return f"%{{F{cfg.bar_idle}}}{icon}%{{F-}}"
+        color = cfg.bar_recording
+        text = f" {_elapsed(st)}" if discreet else f" ● {_elapsed(st)}"
+    elif st["state"] == "processing":
+        color = cfg.bar_processing
+        text = "" if discreet else " summarising…"
+    else:
+        color, text = cfg.bar_idle, ""
+    # The marker has its own colour: * default devices, + devices chosen
+    # with `meetrec pick`.
+    if uses_default():
+        marker = f"%{{F{cfg.bar_marker_default}}}*"
+    else:
+        marker = f"%{{F{cfg.bar_marker_custom}}}+"
+    after = f"%{{F{color}}}{text}" if text else ""
+    return f"%{{F{color}}}{cfg.bar_icon}{marker}{after}%{{F-}}"
 
 
 def plain_text(cfg: Config, st: dict) -> str:

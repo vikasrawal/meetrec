@@ -1,7 +1,12 @@
-"""Meeting summaries from a local Ollama model."""
+"""Meeting summaries from a local Ollama model or an OpenAI-compatible API."""
 import json
+import os
 import re
+import shlex
+import stat
+import subprocess
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from .config import Config
@@ -48,7 +53,21 @@ class LLMError(RuntimeError):
     pass
 
 
+def _clean(text: str, who: str) -> str:
+    # Strip any reasoning block a thinking model might still emit.
+    text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S).strip()
+    if not text:
+        raise LLMError(f"{who} returned an empty response")
+    return text
+
+
 def _chat(cfg: Config, messages, timeout=3600) -> str:
+    if cfg.llm_provider == "openai":
+        return _chat_openai(cfg, messages, timeout)
+    return _chat_ollama(cfg, messages, timeout)
+
+
+def _chat_ollama(cfg: Config, messages, timeout=3600) -> str:
     body = json.dumps({
         "model": cfg.llm_model,
         "messages": messages,
@@ -69,12 +88,106 @@ def _chat(cfg: Config, messages, timeout=3600) -> str:
     except urllib.error.URLError as e:
         raise LLMError(f"cannot reach Ollama at {cfg.ollama_url} ({e.reason}). "
                        "Is the ollama service running?") from e
-    text = data.get("message", {}).get("content", "")
-    # Strip any reasoning block a thinking model might still emit.
-    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
-    if not text:
-        raise LLMError("Ollama returned an empty response")
-    return text
+    return _clean(data.get("message", {}).get("content", ""), "Ollama")
+
+
+# ------------------------------------------------- OpenAI-compatible APIs
+def api_key(cfg: Config) -> str | None:
+    """The API key from api_key_file, api_key_cmd or api_key_env (first set)."""
+    if cfg.api_key_file:
+        f = cfg.api_key_file
+        try:
+            mode = f.stat().st_mode
+        except FileNotFoundError:
+            raise LLMError(f"API key file {f} not found") from None
+        if mode & (stat.S_IRWXG | stat.S_IRWXO):
+            raise LLMError(f"API key file {f} is readable by others; run: chmod 600 {f}")
+        key = f.read_text().strip()
+        if not key:
+            raise LLMError(f"API key file {f} is empty")
+        return key
+    if cfg.api_key_cmd:
+        try:
+            r = subprocess.run(shlex.split(cfg.api_key_cmd), capture_output=True,
+                               text=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise LLMError(f"api_key_cmd failed: {e}") from e
+        key = r.stdout.strip().splitlines()[0].strip() if r.stdout.strip() else ""
+        if r.returncode != 0 or not key:
+            raise LLMError(f"api_key_cmd failed (exit {r.returncode}): {r.stderr.strip()}")
+        return key
+    if cfg.api_key_env:
+        key = os.environ.get(cfg.api_key_env, "").strip()
+        if not key:
+            raise LLMError(
+                f"environment variable {cfg.api_key_env} is not set. Note that the "
+                "status-bar button runs meetrec through systemd, which does not see "
+                "variables from your shell; use api_key_file or api_key_cmd instead")
+        return key
+    return None
+
+
+def api_host(cfg: Config) -> str:
+    return urllib.parse.urlsplit(cfg.api_url).netloc or cfg.api_url
+
+
+def _api_request(cfg: Config, path: str, payload=None, timeout=3600):
+    if not cfg.api_url:
+        raise LLMError("summarise.api_url is not set (needed for provider = \"openai\")")
+    headers = {"Content-Type": "application/json"}
+    key = api_key(cfg)
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(cfg.api_url + path, data=data, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode(errors="replace")[:500]
+        if key:
+            detail = detail.replace(key, "***")
+        hint = {401: " Check the API key.", 403: " Check the API key and its permissions.",
+                404: " Check summarise.api_url and summarise.model.",
+                429: " Rate limit or quota reached; try again later."}.get(e.code, "")
+        raise APIError(e.code, detail, f"{api_host(cfg)} returned {e.code}: {detail}{hint}") from e
+    except urllib.error.URLError as e:
+        raise LLMError(f"cannot reach {cfg.api_url} ({e.reason})") from e
+
+
+class APIError(LLMError):
+    def __init__(self, code, detail, message):
+        super().__init__(message)
+        self.code, self.detail = code, detail
+
+
+def _chat_openai(cfg: Config, messages, timeout=3600) -> str:
+    payload = {"model": cfg.llm_model, "messages": messages, "temperature": 0.2}
+    try:
+        data = _api_request(cfg, "/chat/completions", payload, timeout)
+    except APIError as e:
+        # Some reasoning models only accept the default temperature.
+        if e.code != 400 or "temperature" not in e.detail.lower():
+            raise
+        del payload["temperature"]
+        data = _api_request(cfg, "/chat/completions", payload, timeout)
+    try:
+        text = data["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
+        raise LLMError(f"unexpected response from {api_host(cfg)}: {str(data)[:300]}") from None
+    return _clean(text, api_host(cfg))
+
+
+def api_is_local(cfg: Config) -> bool:
+    host = urllib.parse.urlsplit(cfg.api_url).hostname or ""
+    return host in ("localhost", "::1") or host.startswith("127.")
+
+
+def describe(cfg: Config) -> str:
+    if cfg.llm_provider == "openai":
+        where = "local server" if api_is_local(cfg) else "the transcript leaves this machine"
+        return f"{cfg.llm_model} at {api_host(cfg)} ({where})"
+    return f"{cfg.llm_model} (local Ollama)"
 
 
 def chunks(text: str, size: int) -> list[str]:
@@ -109,6 +222,7 @@ def minutes_format(cfg: Config) -> str:
 def summarise(cfg: Config, transcript: str, want_title: bool, log=print):
     """Return (title or None, markdown summary)."""
     instructions = (TITLE + "\n\n" if want_title else "") + minutes_format(cfg)
+    log(f"Summary model: {describe(cfg)}")
     if len(transcript) <= cfg.chunk_chars:
         log("Summarising…")
         source = f"Transcript:\n{transcript}"

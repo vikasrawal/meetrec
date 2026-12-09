@@ -40,6 +40,32 @@ def _ffmpeg_has_pulse() -> bool:
     return re.search(r"^\s*D\S*\s+pulse\b", out, re.M) is not None
 
 
+def check_api(cfg) -> bool:
+    """Check an OpenAI-compatible API: key, model list, a tiny request."""
+    from . import summarise
+    try:
+        key = summarise.api_key(cfg)
+        _ok("API key found" if key else "no API key configured (fine for local servers)")
+        try:
+            models = summarise._api_request(cfg, "/models", timeout=20)
+            names = {m.get("id") for m in models.get("data", []) if isinstance(m, dict)}
+            if names and cfg.llm_model not in names:
+                print(f"  ! {cfg.llm_model} is not in the model list of "
+                      f"{summarise.api_host(cfg)}; check summarise.model")
+        except summarise.LLMError:
+            pass  # not every server lists its models
+        summarise._chat_openai(cfg, [{"role": "user", "content": "Reply with: ok"}],
+                               timeout=120)
+        _ok(f"{cfg.llm_model} answers at {cfg.api_url}")
+    except summarise.LLMError as e:
+        _bad(f"summary API: {e}")
+        return False
+    if not summarise.api_is_local(cfg):
+        print(f"  ⚠ summaries use {summarise.api_host(cfg)}: every meeting transcript "
+              "is sent to that service")
+    return True
+
+
 def _ollama_tags(url: str):
     """List of installed model names, or None if Ollama isn't reachable."""
     try:
@@ -74,7 +100,11 @@ def check_dependencies(cfg) -> bool:
         else:
             _bad("pandoc not found (needed for org notes)", HINTS["pandoc"])
             ok = False
-    if _ollama_tags(cfg.ollama_url) is not None:
+    if cfg.llm_provider == "none":
+        _ok("summaries off (provider = \"none\"): transcripts go into the notes")
+    elif cfg.llm_provider == "openai":
+        ok = check_api(cfg) and ok
+    elif _ollama_tags(cfg.ollama_url) is not None:
         _ok(f"Ollama is running at {cfg.ollama_url}")
     else:
         _bad(f"Ollama is not reachable at {cfg.ollama_url}", HINTS["ollama"])
@@ -214,10 +244,11 @@ def run(assume_yes: bool = False, force: bool = False, models: bool = True) -> i
     if models:
         print("\nModels")
         ok = download_speech_model(cfg) and ok
-        pulled = pull_ollama_model(cfg)
-        ok = pulled and ok
-        if pulled:
-            check_gpu(cfg)
+        if cfg.llm_provider == "ollama":
+            pulled = pull_ollama_model(cfg)
+            ok = pulled and ok
+            if pulled:
+                check_gpu(cfg)
     print()
     print("Next steps" if ok else "Setup finished with problems (see ✗ above). Then:")
     print("  meetrec devices          list microphones and output monitors")

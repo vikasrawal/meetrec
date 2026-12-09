@@ -17,20 +17,24 @@ def now_iso() -> str:
 
 def start_recording(cfg: Config, subject: str, mic: str | None = None,
                     system: str | None = None, record_system: bool | None = None,
-                    log=print):
+                    log=print, summary: bool | None = None):
     """Create the meeting and start recording. Returns (meeting, recorder).
 
     With live transcription on, `rec.live` is the LiveTranscriber; `log`
     receives its progress lines (from a background thread).
     """
     rs = cfg.record_system if record_system is None else record_system
-    mic_name = audio.resolve_mic(mic or cfg.mic)
-    sys_name = audio.resolve_system(system or cfg.system) if rs else None
+    mic_name, sys_name, warnings = audio.choose_devices(cfg, mic, system, want_system=rs)
+    for w in warnings:
+        log(w.capitalize())
+        notify("meetrec", w.capitalize())
     start = dt.datetime.now().astimezone()
     m = Meeting.new(cfg, subject, start)
     m.update_meta(subject=subject.strip() or None,
                   start=start.isoformat(timespec="seconds"),
                   mic=mic_name, system=sys_name, exported=False)
+    if summary is False:
+        m.update_meta(summary=False)
     rec = audio.Recorder(m.wav_path, mic_name, sys_name)
     rec.live = None
     if cfg.live_transcribe:
@@ -57,13 +61,21 @@ def stop_recording(m: Meeting, rec: "audio.Recorder", log=print):
             log(f"Transcript ready → {m.transcript_path}")
 
 
+def wants_summary(cfg: Config, meta: dict) -> bool:
+    """Use an LLM unless the provider is "none" or the meeting opted out."""
+    return cfg.llm_provider != "none" and meta.get("summary", True) is not False
+
+
 def process(cfg: Config, m: Meeting, notes_file: Path | None = None,
-            log=print, stage=lambda name, state: None):
+            log=print, stage=lambda name, state: None, summary: bool | None = None):
     """Run the remaining stages. Each stage is skipped if already done.
 
     `notes_file` overrides the configured notes file; its format then
-    follows its extension.
+    follows its extension. `summary=False` puts the transcript into the
+    notes instead of LLM minutes (remembered in the meeting's meta.json).
     """
+    if summary is False:
+        m.update_meta(summary=False)
     if notes_file is None:
         notes_file, fmt = cfg.notes_file, cfg.notes_format
     else:
@@ -96,7 +108,11 @@ def process(cfg: Config, m: Meeting, notes_file: Path | None = None,
             log(f"Audio: {m.opus_path}")
 
     # --- summarise --------------------------------------------------------
-    if m.summary_path.exists():
+    use_llm = wants_summary(cfg, meta)
+    if not use_llm:
+        log("No LLM summary: the transcript goes into the notes")
+        stage("summarise", "skipped")
+    elif m.summary_path.exists():
         stage("summarise", "skipped")
     else:
         stage("summarise", "running")
@@ -119,14 +135,22 @@ def process(cfg: Config, m: Meeting, notes_file: Path | None = None,
         stage("notes", "skipped")
         return meta
     stage("notes", "running")
-    subject = meta.get("subject") or meta.get("llm_title") or m.name
     start = dt.datetime.fromisoformat(meta["start"])
     end = dt.datetime.fromisoformat(meta["end"]) if meta.get("end") else start
-    entry = notes.build_entry(fmt, subject, start, end, m.transcript_path,
-                              m.opus_path if m.opus_path.exists() else None,
-                              m.summary_path.read_text())
+    audio_file = m.opus_path if m.opus_path.exists() else None
+    if use_llm:
+        subject = meta.get("subject") or meta.get("llm_title") or m.name
+        entry = notes.build_entry(fmt, subject, start, end, m.transcript_path,
+                                  audio_file, m.summary_path.read_text())
+    else:
+        text = m.transcript_path.read_text()
+        if not text.strip():
+            raise RuntimeError("transcript is empty: nothing was recognised")
+        subject = meta.get("subject") or f"Meeting {start:%H:%M}"
+        entry = notes.build_entry(fmt, subject, start, end, m.transcript_path,
+                                  audio_file, None, text)
     notes.append_entry(notes_file, entry, fmt)
-    meta = m.update_meta(exported=True, notes_file=str(notes_file))
+    meta = m.update_meta(exported=True, notes_file=str(notes_file), title=subject)
     log(f"Added '{subject}' to {notes_file}")
     stage("notes", "done")
     return meta

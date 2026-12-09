@@ -62,8 +62,22 @@ live = true
 live_interval_s = 60
 
 [summarise]
+# "ollama": a local Ollama (the default). "openai": any OpenAI-compatible API
+# (OpenAI, Mistral, Groq, OpenRouter, llama.cpp server, …). With "openai" the
+# transcript is sent to that service. "none": no LLM; the transcript itself
+# goes into the notes.
+provider = "ollama"
 ollama_url = "http://localhost:11434"
+# For "openai": the API's base URL, e.g. "https://api.openai.com/v1".
+api_url = ""
+# API key for "openai"; the first one set is used. A key file must be private
+# (chmod 600). Leave all empty for servers that need no key.
+api_key_file = ""
+api_key_cmd = ""
+api_key_env = ""
+# Model name: an Ollama model, or the API provider's model name.
 model = "{DEFAULT_MODEL}"
+# Context window (Ollama only).
 num_ctx = 32768
 # Transcripts longer than this many characters are summarised in parts.
 chunk_chars = 60000
@@ -79,6 +93,10 @@ icon = "\\U000F036C"
 idle_color = "#888888"
 recording_color = "#ff1744"
 processing_color = "#ffea00"
+# Marker after the icon: * with the default devices, + with devices chosen
+# with `meetrec pick`.
+marker_default_color = "#888888"
+marker_custom_color = "#e0a040"
 """
 
 
@@ -101,7 +119,12 @@ class Config:
     asr_quantization: str
     live_transcribe: bool
     live_interval_s: float
+    llm_provider: str
     ollama_url: str
+    api_url: str
+    api_key_file: Path | None
+    api_key_cmd: str
+    api_key_env: str
     llm_model: str
     num_ctx: int
     chunk_chars: int
@@ -111,6 +134,8 @@ class Config:
     bar_idle: str
     bar_recording: str
     bar_processing: str
+    bar_marker_default: str
+    bar_marker_custom: str
 
 
 def notes_format_for(path: Path, explicit: str | None = None) -> str:
@@ -135,6 +160,13 @@ def merge(base: dict, user: dict) -> dict:
     return out
 
 
+def _provider(value: str) -> str:
+    p = str(value).strip().lower()
+    if p not in ("ollama", "openai", "none"):
+        raise ValueError(f"unknown summarise.provider '{value}' (use ollama, openai or none)")
+    return p
+
+
 def from_dict(user: dict) -> Config:
     d = merge(tomllib.loads(DEFAULT_TOML), user)
     if "org_file" in user and "notes_file" not in user:  # older configs
@@ -155,7 +187,12 @@ def from_dict(user: dict) -> Config:
         asr_quantization=t["quantization"],
         live_transcribe=bool(t["live"]),
         live_interval_s=float(t["live_interval_s"]),
+        llm_provider=_provider(s["provider"]),
         ollama_url=s["ollama_url"].rstrip("/"),
+        api_url=s["api_url"].strip().rstrip("/"),
+        api_key_file=_x(s["api_key_file"]),
+        api_key_cmd=s["api_key_cmd"].strip(),
+        api_key_env=s["api_key_env"].strip(),
         llm_model=s["model"],
         num_ctx=int(s["num_ctx"]),
         chunk_chars=int(s["chunk_chars"]),
@@ -165,6 +202,8 @@ def from_dict(user: dict) -> Config:
         bar_idle=b["idle_color"],
         bar_recording=b["recording_color"],
         bar_processing=b["processing_color"],
+        bar_marker_default=b["marker_default_color"],
+        bar_marker_custom=b["marker_custom_color"],
     )
 
 

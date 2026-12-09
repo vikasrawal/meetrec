@@ -33,11 +33,13 @@ Tell the participants that you are recording.
 * Requirements
 - Linux with PipeWire (or PulseAudio) and its =pactl= tool
 - =ffmpeg= built with the PulseAudio input (distribution packages are)
-- [[https://ollama.com][Ollama]], running
+- For minutes: [[https://ollama.com][Ollama]], running, or an OpenAI-compatible API
+  (see [[*Using a hosted model (OpenAI-compatible API)][Using a hosted model]]). Optional: without an LLM the
+  transcript goes into the notes (see [[*Without an LLM][Without an LLM]])
 - =pandoc=, only if your notes are in org format
 - Python 3.11 or newer, and [[https://pipx.pypa.io][pipx]]
 - Optional: =notify-send= for desktop notifications; a systemd user session
-  for =meetrec toggle=
+  for =meetrec toggle=; =rofi= or =dmenu= for =meetrec pick=
 - Disk: about 0.7 GB for the speech model and 2–4 GB for the language model
 
 | Distribution  | Install                                                                            |
@@ -51,7 +53,7 @@ GPU. Start the service with =sudo systemctl enable --now ollama=.
 
 * Installation
 #+begin_src sh
-pipx install git+https://github.com/OWNER/meetrec
+pipx install git+https://github.com/vikasrawal/meetrec
 meetrec setup
 #+end_src
 
@@ -75,7 +77,7 @@ your config unless you pass =--force=.
 
 *From a local clone (development):*
 #+begin_src sh
-git clone https://github.com/OWNER/meetrec && cd meetrec
+git clone https://github.com/vikasrawal/meetrec && cd meetrec
 pipx install --editable .
 pipx inject meetrec pytest && ~/.local/share/pipx/venvs/meetrec/bin/python -m pytest
 #+end_src
@@ -99,7 +101,7 @@ All commands read the [[*Configuration][configuration]] first.
 ** =meetrec= / =meetrec tui [--notes FILE]=
 Opens the [[*Terminal UI][terminal UI]].
 
-** =meetrec record [SUBJECT] [--mic MIC] [--system SYSTEM] [--no-system] [--notes FILE]=
+** =meetrec record [SUBJECT] [--mic MIC] [--system SYSTEM] [--no-system] [--notes FILE] [--no-summary]=
 Records until you press =Ctrl-C=, showing a timer and level bars. It then
 transcribes, summarises and appends the entry.
 
@@ -110,8 +112,9 @@ transcribes, summarises and appends the entry.
 | =--system SYSTEM= | Output monitor to record (a name ending in =.monitor=). Default: =audio.system=.               |
 | =--no-system=     | Record the microphone only, for in-room meetings. Default: =audio.record_system=.              |
 | =--notes FILE=    | Append to this file instead of =notes_file=. =.md= means Markdown, anything else org.          |
+| =--no-summary=    | No LLM for this meeting: the transcript itself goes into the notes.                            |
 
-** =meetrec toggle [--notes FILE]=
+** =meetrec toggle [--notes FILE] [--no-summary]=
 Starts a background recording or stops the running one, so you can bind it
 to a key or a status-bar button (see =extras/=).
 - *Idle:* starts =meetrec record= (no subject) as the systemd user unit
@@ -125,14 +128,31 @@ Prints =idle=, =recording <name> <mm:ss>= or =processing <name>=.
 line every second (polybar's =tail = true=). Only one recording can run at
 a time.
 
-** =meetrec process MEETING [--notes FILE]=
+** =meetrec process MEETING [--notes FILE] [--no-summary]=
 Runs whatever stages of a meeting are not done yet: after a failure, or after
 deleting an output to redo it. =MEETING= is a name from =meetrec list= or a
-meeting folder. See [[*Failures and reruns][Failures and reruns]].
+meeting folder. See [[*Failures and reruns][Failures and reruns]]. =--no-summary= skips the LLM for
+this meeting (remembered for later reruns).
 
 ** =meetrec devices=
 Lists audio sources and shows what =default= resolves to. =mic= entries are
 inputs; =system= entries are output monitors.
+
+** =meetrec pick [--reset]=
+Choose the microphone and the output to record from two menus (=rofi=, or
+=dmenu= if rofi isn't installed). "Default (follow system)" uses whatever
+is default when a recording starts. The choice is saved in
+=~/.local/state/meetrec/devices.json= and used for every recording until you
+change it; =--reset= goes back to the defaults. A change made during a
+recording applies to the next one.
+
+Which devices a recording uses, first match wins:
+1. =--mic= / =--system= on the command line (or the TUI's dropdowns),
+2. the choice made with =meetrec pick=,
+3. =audio.mic= / =audio.system= in the config (normally =default=).
+
+If a chosen device isn't connected, meetrec records from the default instead
+and says so in a notification.
 
 ** =meetrec list=
 Lists meetings, newest first: =recorded=, =transcribed=, =summarised= or
@@ -167,10 +187,14 @@ See [[*Installation][Installation]].
 
 | File                  | Purpose                                                       |
 |-----------------------+---------------------------------------------------------------|
-| =polybar-meetrec.ini= | Polybar button: click to start/stop, shows a timer            |
+| =polybar-meetrec.ini= | Polybar button: click to start/stop, right-click to choose devices |
 | =i3-meetrec.conf=     | i3/sway key binding for =meetrec toggle=                       |
 | =Modelfile.example=   | Use your own GGUF model with Ollama                           |
 | =prompt-example.txt=  | Example =prompt_file= with a shorter minutes layout           |
+
+The icon is followed by a small marker: a grey =*= when recording from the
+default devices, an amber =+= when a device chosen with =meetrec pick= is in
+use (colours: =statusbar.marker_default_color= / =marker_custom_color=).
 
 The polybar icon is a Nerd Font glyph. Change =statusbar.icon= if your bar
 font doesn't have it.
@@ -209,7 +233,12 @@ live            = true
 live_interval_s = 60
 
 [summarise]
-ollama_url  = "http://localhost:11434"
+provider     = "ollama"
+ollama_url   = "http://localhost:11434"
+api_url      = ""
+api_key_file = ""
+api_key_cmd  = ""
+api_key_env  = ""
 model       = "qwen3.5:4b"
 num_ctx     = 32768
 chunk_chars = 60000
@@ -221,6 +250,8 @@ icon             = "\U000F036C"
 idle_color       = "#888888"
 recording_color  = "#ff1744"
 processing_color = "#ffea00"
+marker_default_color = "#888888"
+marker_custom_color  = "#e0a040"
 #+end_src
 
 | Key                       | Meaning                                                                                                   |
@@ -238,13 +269,17 @@ processing_color = "#ffea00"
 | =transcribe.quantization= | ONNX variant (=int8= is fast and small)                                                                   |
 | =transcribe.live=         | Transcribe during the meeting (see [[*Live transcription][Live transcription]])                                            |
 | =transcribe.live_interval_s= | Seconds between live transcription rounds                                                             |
+| =summarise.provider=      | =ollama= (local, default), =openai= (any OpenAI-compatible API; the transcript is sent there) or =none= |
 | =summarise.ollama_url=    | Ollama server                                                                                             |
-| =summarise.model=         | Ollama model. Any instruction-following model works; larger ones write better minutes                     |
-| =summarise.num_ctx=       | Context window sent to Ollama                                                                             |
+| =summarise.api_url=       | Base URL of the OpenAI-compatible API, e.g. =https://api.openai.com/v1=                                   |
+| =summarise.api_key_*=     | API key from a file (=chmod 600=), a command or an environment variable; the first one set is used        |
+| =summarise.model=         | Ollama model or the API provider's model name. Larger models write better minutes                          |
+| =summarise.num_ctx=       | Context window sent to Ollama (Ollama only)                                                               |
 | =summarise.chunk_chars=   | Longer transcripts (about 1.5 hours at the default) are summarised in parts, then combined                |
 | =summarise.prompt_file=   | Your own minutes instructions, replacing the built-in layout (e.g. other sections or a fixed language)     |
 | =statusbar.style=         | =full= (dot, timer, "summarising…") or =discreet= (icon colour and a small timer only)                    |
 | =statusbar.*=             | Icon and colours for =meetrec status --polybar=                                                           |
+| =statusbar.marker_*_color= | Colours of the =*= (default devices) and =+= (devices from =meetrec pick=) after the icon             |
 
 Older configs with =org_file= instead of =notes_file= still work.
 
@@ -275,19 +310,30 @@ name that is already taken gets =-2=, =-3=, ….
 :TRANSCRIPT: [[file:~/meetings/2026-12-07_1537_weekly-sync/transcript.txt]]
 :AUDIO: [[file:~/meetings/audio/2026-12-07_1537_weekly-sync.opus]]
 :END:
-*Summary*
-
+ ** Summary
 …
-
-*Action Items*
-
-| Owner | Task | Due |
-|-------+------+-----|
-| …     | …    | …   |
+ ** Key Decisions
+ *** Move the launch to March
+ ** Action Items
+ *** Send the draft to the reviewers
+:PROPERTIES:
+:ASSIGNEE: Anne
+:DUE: Friday
+:END:
+ ** Discussion Highlights
+ *** Funding
+…
 #+end_example
 
 The entry is a top-level heading at the end of the file. Org agenda may not
 show timestamps that are only in a property drawer.
+
+Every section is a heading, and so is every decision, action item and
+discussion topic. Action items carry the person responsible (=ASSIGNEE=)
+and the due date (=DUE=) as properties; placeholders such as "Unassigned"
+are left out. To track an item, give it a TODO state (and a deadline if you
+like) and it shows up in your agenda; =ASSIGNEE="Anne"= in an agenda search
+finds everything assigned to Anne.
 
 ** Markdown
 #+begin_example
@@ -298,13 +344,20 @@ show timestamps that are only in a property drawer.
 - **Transcript:** [transcript.txt](</home/you/meetings/2026-12-07_1537_weekly-sync/transcript.txt>)
 - **Audio:** [2026-12-07_1537_weekly-sync.opus](</home/you/meetings/audio/2026-12-07_1537_weekly-sync.opus>)
 
-**Summary**
+### Summary
 
 …
+
+### Action Items
+
+#### Send the draft to the reviewers
+
+- **Assignee:** Anne
+- **Due:** Friday
 #+end_example
 
-Headings in the minutes are pushed below the entry's =##= heading. No
-pandoc is needed.
+Sections are =###= headings and each decision, action item and topic a
+=####= heading. No pandoc is needed.
 
 * Live transcription
 With =transcribe.live = true= (the default), meetrec transcribes while you
@@ -318,6 +371,62 @@ This costs a short burst of CPU each minute while recording. If live
 transcription fails for any reason, it switches itself off and the
 recording is transcribed after the meeting as usual. Set =live = false= to
 always transcribe afterwards.
+
+* Without an LLM
+With =provider = "none"= in =[summarise]=, or =--no-summary= for a single
+meeting (=record=, =toggle=, =process=; in the TUI untick "Summary (LLM)"),
+no minutes are written. The notes entry gets the transcript instead, joined
+into timestamped paragraphs (a new one about every minute, or after a long
+pause):
+
+#+begin_example
+ * Meeting 14:30
+:PROPERTIES:
+…
+:END:
+ ** Transcript
+[00:00] Okay, let's start. This is the planning call for the regional …
+
+[01:02] Tom, you will draft the methodology annex by next Friday. …
+#+end_example
+
+Without a subject the heading is "Meeting HH:MM" (the start time). No LLM
+is needed at all in this mode, so Ollama can be left out.
+
+* Using a hosted model (OpenAI-compatible API)
+Instead of a local Ollama, the minutes can come from any service that
+speaks the OpenAI chat API: OpenAI, Mistral, Groq, OpenRouter, DeepSeek and
+many others, or a local server such as llama.cpp, LM Studio or vLLM.
+Transcription stays on your machine.
+
+*Privacy:* with a hosted service, the full transcript of every meeting is
+sent to that company. Check that this is acceptable for your meetings, and
+for the people in them, before turning it on.
+
+#+begin_src toml
+[summarise]
+provider     = "openai"
+api_url      = "https://api.openai.com/v1"
+model        = "<model name>"          # as listed by your provider
+api_key_file = "~/.config/meetrec/api_key"
+#+end_src
+
+The API key can come from one of:
+
+| Setting        | Example                               | Notes                                                    |
+|----------------+---------------------------------------+----------------------------------------------------------|
+| =api_key_file= | ="~/.config/meetrec/api_key"=         | The file must be private: =chmod 600 <file>=             |
+| =api_key_cmd=  | ="pass show openai"=                  | Any command that prints the key (pass, secret-tool, …)   |
+| =api_key_env=  | ="OPENAI_API_KEY"=                    | Works in a terminal, but see below for the status bar    |
+
+The status-bar button (=meetrec toggle=) runs meetrec through systemd, which
+doesn't see variables exported in your shell (=.zshrc=, =.bashrc=). Use a
+key file or a command, or put the variable into the systemd user
+environment (=~/.config/environment.d/=).
+
+Run =meetrec setup= afterwards: it checks the key, the model and a test
+request. Hosted services charge per use; summarising a one-hour meeting is a
+small request, but check your provider's prices.
 
 * Changing the summary model
 To get a newer version of the model you already use, pull it again:

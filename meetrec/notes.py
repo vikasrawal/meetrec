@@ -2,57 +2,49 @@
 import datetime as dt
 import os
 import re
-import subprocess
 from pathlib import Path
 
+from . import minutes
+from .minutes import normalise_md, shift_md_headings  # noqa: F401 (re-exported)
+
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-_LIST_ITEM = re.compile(r"([-*+]|\d+\.)\s")
 
 
 def fmt_org(t: dt.datetime) -> str:
     return f"<{t:%Y-%m-%d} {DAYS[t.weekday()]} {t:%H:%M}>"
 
 
-def normalise_md(markdown: str) -> str:
-    """Add the blank lines LLMs often omit, so tables and lists are parsed.
+_SEGMENT = re.compile(r"^\[(?:(\d+):)?(\d+):(\d\d)\]\s*(.*)$")
 
-    A table or list directly under a "**Label**" line would otherwise be
-    swallowed into that line's paragraph.
+
+def transcript_paragraphs(text: str, every_s: int = 60, pause_s: int = 20) -> list[str]:
+    """Join '[mm:ss] text' transcript lines into timestamped paragraphs.
+
+    A new paragraph starts at the first segment `every_s` seconds or more
+    after the paragraph's start, or when consecutive segments start
+    `pause_s` seconds or more apart (a long pause). The transcript has no end
+    times, so this is approximate.
     """
-    out = []
-    for line in markdown.splitlines():
-        s = line.strip()
-        prev = out[-1].strip() if out else ""
-        starts_block = s.startswith("|") or _LIST_ITEM.match(s)
-        prev_is_label = re.fullmatch(r"\*\*[^*]+\*\*:?", prev) is not None
-        prev_in_block = prev.startswith("|") or _LIST_ITEM.match(prev)
-        if prev and (prev_is_label or (starts_block and not prev_in_block)):
-            if not (s.startswith("|") and prev.startswith("|")):
-                out.append("")
-        out.append(line)
-    return "\n".join(out)
-
-
-def md_to_org(markdown: str) -> str:
-    res = subprocess.run(
-        ["pandoc", "-f", "gfm", "-t", "org", "--wrap=none",
-         "--shift-heading-level-by=1"],
-        input=normalise_md(markdown), capture_output=True, text=True, check=True,
-    )
-    return res.stdout.strip()
-
-
-def shift_md_headings(markdown: str, by: int = 2) -> str:
-    """Push '#' headings down so they nest under the entry's '##' heading."""
-    out, fence = [], False
-    for line in markdown.splitlines():
-        if line.lstrip().startswith("```"):
-            fence = not fence
-        if not fence and re.match(r"#{1,6}\s", line):
-            hashes = len(line) - len(line.lstrip("#"))
-            line = "#" * min(6, hashes + by) + line[hashes:]
-        out.append(line)
-    return "\n".join(out)
+    paras, cur, cur_start, prev = [], [], None, None
+    for line in text.splitlines():
+        m = _SEGMENT.match(line.strip())
+        if not m:
+            if line.strip() and cur:  # stray line: keep it with the paragraph
+                cur.append(line.strip())
+            continue
+        h, mm, ss, words = m.groups()
+        t = int(h or 0) * 3600 + int(mm) * 60 + int(ss)
+        if cur and (t - cur_start >= every_s or t - prev >= pause_s):
+            paras.append(" ".join(cur))
+            cur = []
+        if not cur:
+            cur, cur_start = [line.strip()[:line.strip().index("]") + 1]], t
+        if words:
+            cur.append(words)
+        prev = t
+    if cur:
+        paras.append(" ".join(cur))
+    return paras
 
 
 def _tilde(p: Path) -> str:
@@ -66,14 +58,20 @@ def _clean_title(subject) -> str:
 
 
 def build_org(subject, start: dt.datetime, end: dt.datetime,
-              transcript: Path, audio: Path | None, markdown: str) -> str:
+              transcript: Path, audio: Path | None, markdown: str | None,
+              transcript_text: str | None = None) -> str:
+    """An org entry: the minutes, or (markdown None) the transcript itself."""
     props = [f":MEETING_START: {fmt_org(start)}",
              f":MEETING_END: {fmt_org(end)}",
              f":TRANSCRIPT: [[file:{_tilde(transcript)}]]"]
     if audio is not None:
         props.append(f":AUDIO: [[file:{_tilde(audio)}]]")
     drawer = ":PROPERTIES:\n" + "\n".join(props) + "\n:END:"
-    return f"* {_clean_title(subject)}\n{drawer}\n{md_to_org(markdown)}\n"
+    if markdown is None:
+        body = "** Transcript\n" + "\n\n".join(transcript_paragraphs(transcript_text or ""))
+    else:
+        body = minutes.render_org(minutes.parse(markdown), level=2)
+    return f"* {_clean_title(subject)}\n{drawer}\n{body}\n"
 
 
 def _md_link(p: Path) -> str:
@@ -83,14 +81,19 @@ def _md_link(p: Path) -> str:
 
 
 def build_markdown(subject, start: dt.datetime, end: dt.datetime,
-                   transcript: Path, audio: Path | None, markdown: str) -> str:
+                   transcript: Path, audio: Path | None, markdown: str | None,
+                   transcript_text: str | None = None) -> str:
+    """A Markdown entry: the minutes, or (markdown None) the transcript itself."""
     lines = [f"## {_clean_title(subject)}", "",
              f"- **Start:** {start:%Y-%m-%d %H:%M}",
              f"- **End:** {end:%Y-%m-%d %H:%M}",
              f"- **Transcript:** {_md_link(transcript)}"]
     if audio is not None:
         lines.append(f"- **Audio:** {_md_link(audio)}")
-    body = shift_md_headings(normalise_md(markdown.strip()))
+    if markdown is None:
+        body = "### Transcript\n\n" + "\n\n".join(transcript_paragraphs(transcript_text or ""))
+    else:
+        body = minutes.render_markdown(minutes.parse(markdown.strip()), level=3)
     return "\n".join(lines) + "\n\n" + body + "\n"
 
 

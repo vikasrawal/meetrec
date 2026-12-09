@@ -35,7 +35,7 @@ def cmd_record(cfg, args) -> int:
     m, rec = pipeline.start_recording(cfg, args.subject or "",
                                       mic=args.mic, system=args.system,
                                       record_system=False if args.no_system else None,
-                                      log=log)
+                                      log=log, summary=False if args.no_summary else None)
     try:
         status.write("recording", name=m.name, start_ts=rec.started_at, pid=os.getpid())
         print(f"Recording '{m.name}'")
@@ -68,28 +68,30 @@ def cmd_record(cfg, args) -> int:
         status.write("processing", name=m.name, pid=os.getpid())
         print(f"Stopped after {int(rec.elapsed)} s. Processing…", flush=True)
         pipeline.stop_recording(m, rec, log=log)
-        return _process(cfg, m, _notes_arg(args))
+        return _process(cfg, m, _notes_arg(args), summary=False if args.no_summary else None)
     finally:
         if rec.running:
             rec.stop()
         status.clear()
 
 
-def _process(cfg, m: Meeting, notes_file: Path | None) -> int:
+def _process(cfg, m: Meeting, notes_file: Path | None, summary: bool | None = None) -> int:
     try:
-        meta = pipeline.process(cfg, m, notes_file, log=lambda s: print(s, flush=True))
+        meta = pipeline.process(cfg, m, notes_file, log=lambda s: print(s, flush=True),
+                                summary=summary)
     except Exception as e:  # noqa: BLE001 - report and keep files for a retry
         print(f"error: {e}", file=sys.stderr)
         print(f"Fix the problem and run: meetrec process {m.name}", file=sys.stderr)
         pipeline.notify("Meeting processing failed", f"{m.name}: {e}")
         return 1
-    subject = meta.get("subject") or meta.get("llm_title") or m.name
+    subject = meta.get("title") or meta.get("subject") or meta.get("llm_title") or m.name
     pipeline.notify("Meeting added to notes", subject)
     return 0
 
 
 def cmd_process(cfg, args) -> int:
-    return _process(cfg, Meeting.from_arg(cfg, args.meeting), _notes_arg(args))
+    return _process(cfg, Meeting.from_arg(cfg, args.meeting), _notes_arg(args),
+                    summary=False if args.no_summary else None)
 
 
 def cmd_status(cfg, args) -> int:
@@ -125,6 +127,8 @@ def cmd_toggle(cfg, args) -> int:
            exe, "record"]
     if args.notes:
         cmd += ["--notes", str(Path(args.notes).expanduser().resolve())]
+    if args.no_summary:
+        cmd += ["--no-summary"]
     r = subprocess.run(cmd)
     if r.returncode != 0:
         pipeline.notify("Could not start recording",
@@ -139,6 +143,11 @@ def cmd_devices(cfg, args) -> int:
         kind = "system" if name.endswith(".monitor") else "mic"
         print(f"{kind:6} {name}\n       {desc}")
     return 0
+
+
+def cmd_pick(cfg, args) -> int:
+    from . import pick
+    return pick.run(reset=args.reset)
 
 
 def cmd_list(cfg, args) -> int:
@@ -169,6 +178,11 @@ def _add_notes(p):
     p.add_argument("--org", dest="notes", help=argparse.SUPPRESS)  # old name
 
 
+def _add_no_summary(p):
+    p.add_argument("--no-summary", action="store_true",
+                   help="no LLM: put the transcript itself into the notes")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="meetrec", description=__doc__)
     sub = ap.add_subparsers(dest="cmd", metavar="COMMAND")
@@ -179,10 +193,12 @@ def main(argv=None) -> int:
     r.add_argument("--system", help="system-audio monitor source name")
     r.add_argument("--no-system", action="store_true", help="record the mic only")
     _add_notes(r)
+    _add_no_summary(r)
 
     p = sub.add_parser("process", help="run or resume processing of a meeting")
     p.add_argument("meeting", help="meeting name or folder")
     _add_notes(p)
+    _add_no_summary(p)
 
     t = sub.add_parser("tui", help="open the terminal UI (the default)")
     _add_notes(t)
@@ -190,6 +206,7 @@ def main(argv=None) -> int:
     tg = sub.add_parser("toggle", help="start recording in the background, or stop it "
                         "(for a key binding or status-bar button)")
     _add_notes(tg)
+    _add_no_summary(tg)
 
     s = sub.add_parser("status", help="show whether a recording is running")
     s.add_argument("--polybar", action="store_true", help="print polybar-formatted text")
@@ -197,6 +214,8 @@ def main(argv=None) -> int:
 
     sub.add_parser("devices", help="list audio sources")
     sub.add_parser("list", help="list recorded meetings")
+    pk = sub.add_parser("pick", help="choose the mic and output to record from a rofi/dmenu menu")
+    pk.add_argument("--reset", action="store_true", help="go back to the default devices")
 
     su = sub.add_parser("setup", help="check dependencies, write a config, download models")
     su.add_argument("--yes", "-y", action="store_true", help="accept all defaults without asking")
@@ -208,9 +227,13 @@ def main(argv=None) -> int:
         args.cmd, args.notes = "tui", None
     handler = {"record": cmd_record, "process": cmd_process, "devices": cmd_devices,
                "list": cmd_list, "tui": cmd_tui, "toggle": cmd_toggle,
-               "status": cmd_status, "setup": cmd_setup}[args.cmd]
+               "status": cmd_status, "setup": cmd_setup, "pick": cmd_pick}[args.cmd]
     try:
         cfg = load()
+    except ValueError as e:
+        print(f"error in config: {e}", file=sys.stderr)
+        return 1
+    try:
         return handler(cfg, args)
     except FileNotFoundError as e:
         print(f"error: {e}", file=sys.stderr)

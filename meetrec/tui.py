@@ -62,8 +62,8 @@ class MeetApp(App):
         sources = audio.list_sources()
         mics = [(d, n) for n, d in sources if not n.endswith(".monitor")]
         mons = [(d, n) for n, d in sources if n.endswith(".monitor")]
-        mic_default = audio.resolve_mic(self.cfg.mic)
-        sys_default = audio.resolve_system(self.cfg.system)
+        # start on the devices chosen with `meetrec pick`, if any
+        mic_default, sys_default, _ = audio.choose_devices(self.cfg, sources=sources)
         yield Header()
         with Vertical(id="left"):
             with Horizontal(classes="row"):
@@ -78,6 +78,10 @@ class MeetApp(App):
                 yield Checkbox("System", self.cfg.record_system, id="use-sys")
                 yield Select(mons, value=sys_default if any(v == sys_default for _, v in mons)
                              else Select.BLANK, id="sys", allow_blank=False)
+            with Horizontal(classes="row"):
+                # Off: no LLM; the transcript itself goes into the notes.
+                yield Checkbox("Summary (LLM)", self.cfg.llm_provider != "none", id="use-llm",
+                               disabled=self.cfg.llm_provider == "none")
             with Horizontal(id="controls"):
                 yield Button("● Record", variant="success", id="toggle")
                 yield Static("00:00:00", id="timer")
@@ -137,6 +141,7 @@ class MeetApp(App):
     def _set_inputs_enabled(self, enabled: bool):
         for wid in ("#subject", "#mic", "#sys", "#use-sys", "#reprocess"):
             self.query_one(wid).disabled = not enabled
+        self.query_one("#use-llm").disabled = not enabled or self.cfg.llm_provider == "none"
 
     # --------------------------------------------------------------- actions
     @on(Button.Pressed, "#toggle")
@@ -149,6 +154,7 @@ class MeetApp(App):
     def _start(self):
         subject = self.query_one("#subject", Input).value
         use_sys = self.query_one("#use-sys", Checkbox).value
+        use_llm = self.query_one("#use-llm", Checkbox).value
         mic = self.query_one("#mic", Select).value
         mon = self.query_one("#sys", Select).value
         try:
@@ -156,7 +162,8 @@ class MeetApp(App):
                 self.cfg, subject,
                 mic=mic if isinstance(mic, str) else None,
                 system=mon if isinstance(mon, str) else None,
-                record_system=use_sys, log=self._thread_log)
+                record_system=use_sys, log=self._thread_log,
+                summary=None if use_llm else False)
         except Exception as e:  # noqa: BLE001
             self.log_line(f"[red]Could not start recording: {e}[/]")
             return
@@ -221,7 +228,7 @@ class MeetApp(App):
             meta = pipeline.process(self.cfg, m, self.notes,
                                     log=lambda s: self.call_from_thread(self.log_line, s),
                                     stage=stage)
-            subject = meta.get("subject") or meta.get("llm_title") or m.name
+            subject = meta.get("title") or meta.get("subject") or meta.get("llm_title") or m.name
             pipeline.notify("Meeting added to notes", subject)
             self.call_from_thread(self.log_line, "[green]Done.[/]")
         except Exception as e:  # noqa: BLE001
