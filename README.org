@@ -29,6 +29,11 @@ experimental: see [[*macOS (experimental)][macOS (experimental)]].
   and the compressed recording.
 - *Has three ways to drive it:* a command line, a terminal UI, and a
   one-key / status-bar toggle.
+- The transcription or summary cannot identify participants or even
+  number of participants in a meeting. There is no way of attributing
+  who said what. The only somewhat inaccurate identification is of
+  people (participants or not) whose names are mentioned in the
+  meeting.
 
 *Please note:* recording people may require their consent where you live.
 Tell the participants that you are recording.
