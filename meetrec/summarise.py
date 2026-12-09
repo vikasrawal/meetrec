@@ -121,8 +121,9 @@ def api_key(cfg: Config) -> str | None:
         if not key:
             raise LLMError(
                 f"environment variable {cfg.api_key_env} is not set. Note that the "
-                "status-bar button runs meetrec through systemd, which does not see "
-                "variables from your shell; use api_key_file or api_key_cmd instead")
+                "status-bar button runs meetrec in the background (systemd on Linux, "
+                "SwiftBar on macOS), which does not see variables from your shell; "
+                "use api_key_file or api_key_cmd instead")
         return key
     return None
 

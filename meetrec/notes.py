@@ -58,12 +58,16 @@ def _clean_title(subject) -> str:
 
 
 def build_org(subject, start: dt.datetime, end: dt.datetime,
-              transcript: Path, audio: Path | None, markdown: str | None,
+              transcript: Path | None, audio: Path | None, markdown: str | None,
               transcript_text: str | None = None) -> str:
-    """An org entry: the minutes, or (markdown None) the transcript itself."""
+    """An org entry: the minutes, or (markdown None) the transcript itself.
+
+    File links are left out when `transcript` / `audio` are None.
+    """
     props = [f":MEETING_START: {fmt_org(start)}",
-             f":MEETING_END: {fmt_org(end)}",
-             f":TRANSCRIPT: [[file:{_tilde(transcript)}]]"]
+             f":MEETING_END: {fmt_org(end)}"]
+    if transcript is not None:
+        props.append(f":TRANSCRIPT: [[file:{_tilde(transcript)}]]")
     if audio is not None:
         props.append(f":AUDIO: [[file:{_tilde(audio)}]]")
     drawer = ":PROPERTIES:\n" + "\n".join(props) + "\n:END:"
@@ -81,13 +85,14 @@ def _md_link(p: Path) -> str:
 
 
 def build_markdown(subject, start: dt.datetime, end: dt.datetime,
-                   transcript: Path, audio: Path | None, markdown: str | None,
+                   transcript: Path | None, audio: Path | None, markdown: str | None,
                    transcript_text: str | None = None) -> str:
     """A Markdown entry: the minutes, or (markdown None) the transcript itself."""
     lines = [f"## {_clean_title(subject)}", "",
              f"- **Start:** {start:%Y-%m-%d %H:%M}",
-             f"- **End:** {end:%Y-%m-%d %H:%M}",
-             f"- **Transcript:** {_md_link(transcript)}"]
+             f"- **End:** {end:%Y-%m-%d %H:%M}"]
+    if transcript is not None:
+        lines.append(f"- **Transcript:** {_md_link(transcript)}")
     if audio is not None:
         lines.append(f"- **Audio:** {_md_link(audio)}")
     if markdown is None:

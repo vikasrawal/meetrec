@@ -1,5 +1,4 @@
-"""Audio devices (PipeWire via pactl) and the ffmpeg recorder."""
-import json
+"""Audio devices and the ffmpeg recorder (OS specifics are in osdep.py)."""
 import math
 import subprocess
 import threading
@@ -7,65 +6,32 @@ import time
 
 import numpy as np
 
+from . import osdep
+
 RATE = 16000               # Hz, for the WAV and the tap stream
 TAP_CHANNELS = 3           # mix, mic, system
 TAP_CHUNK = 1600           # frames per read (0.1 s)
 
 
-def _pactl(*args) -> str:
-    return subprocess.run(["pactl", *args], capture_output=True, text=True,
-                          check=True).stdout.strip()
-
-
 def list_sources() -> list[tuple[str, str]]:
-    """Return [(name, description)] for all PipeWire/Pulse sources."""
-    out, name = [], None
-    for line in _pactl("list", "sources").splitlines():
-        line = line.strip()
-        if line.startswith("Name:"):
-            name = line.split(":", 1)[1].strip()
-        elif line.startswith("Description:") and name:
-            out.append((name, line.split(":", 1)[1].strip()))
-            name = None
-    return out
+    """Return [(name, description)] for all audio sources."""
+    return osdep.list_sources()
+
+
+def is_system_source(name: str) -> bool:
+    return osdep.is_system_source(name)
 
 
 def resolve_mic(spec: str) -> str:
-    return _pactl("get-default-source") if spec == "default" else spec
+    return osdep.resolve_mic(spec)
 
 
-def resolve_system(spec: str) -> str:
-    return _pactl("get-default-sink") + ".monitor" if spec == "default" else spec
+def resolve_system(spec: str) -> str | None:
+    return osdep.resolve_system(spec)
 
 
-# --------------------------------------------------- saved device choice
-# Chosen with `meetrec pick` (e.g. from the status bar) and kept until
-# changed. None means "use the configured device" (normally the default).
-
-def choice_path():
-    from .config import state_dir
-    return state_dir() / "devices.json"
-
-
-def load_choice() -> dict:
-    try:
-        d = json.loads(choice_path().read_text())
-    except (FileNotFoundError, json.JSONDecodeError):
-        d = {}
-    return {"mic": d.get("mic") or None, "system": d.get("system") or None}
-
-
-def save_choice(mic: str | None, system: str | None):
-    p = choice_path()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"mic": mic, "system": system}))
-    tmp.replace(p)
-
-
-def uses_default() -> bool:
-    c = load_choice()
-    return c["mic"] is None and c["system"] is None
+# Saved device choice (light module, also used by the status bar).
+from .choice import choice_path, load_choice, save_choice, uses_default  # noqa: E402,F401
 
 
 def choose_devices(cfg, mic: str | None = None, system: str | None = None,
@@ -94,6 +60,9 @@ def choose_devices(cfg, mic: str | None = None, system: str | None = None,
     mic_name = pick(mic, choice["mic"], cfg.mic, resolve_mic, "microphone")
     sys_name = (pick(system, choice["system"], cfg.system, resolve_system, "output")
                 if want_system else None)
+    if want_system and sys_name is None:  # macOS without a loopback device
+        warnings.append("no system-audio device found (install BlackHole, see the "
+                        "README); recording the microphone only")
     return mic_name, sys_name, warnings
 
 
@@ -126,10 +95,10 @@ class Recorder:
 
     def _cmd(self):
         cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostats", "-y",
-               "-f", "pulse", "-i", self.mic]
+               *osdep.ffmpeg_input(self.mic)]
         mono = f"aresample={RATE},aformat=channel_layouts=mono"
         if self.system:
-            cmd += ["-f", "pulse", "-i", self.system]
+            cmd += osdep.ffmpeg_input(self.system)
             fc = (f"[0:a]{mono},asplit[m1][m2];"
                   f"[1:a]{mono},asplit[s1][s2];"
                   "[m1][s1]amix=inputs=2:normalize=0,alimiter=limit=0.95,asplit[mix][mixt];"

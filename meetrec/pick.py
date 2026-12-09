@@ -1,8 +1,10 @@
-"""`meetrec pick`: choose the recording devices from a rofi/dmenu menu."""
-import shutil
+"""`meetrec pick`: choose the recording devices from a menu.
+
+rofi or dmenu on Linux, a "choose from list" dialog on macOS.
+"""
 import subprocess
 
-from . import audio, status
+from . import audio, osdep, status
 from .pipeline import notify
 
 DEFAULT_LABEL = "Default (follow system)"
@@ -27,21 +29,17 @@ def menu_entries(devices: list[tuple[str, str]], current: str | None):
             for label, value in entries]
 
 
-def _menu_cmd(prompt: str) -> list[str] | None:
-    if shutil.which("rofi"):
-        return ["rofi", "-dmenu", "-i", "-no-custom", "-p", prompt]
-    if shutil.which("dmenu"):
-        return ["dmenu", "-i", "-l", "15", "-p", prompt]
-    return None
+def _menu_cmd(prompt: str, labels: list[str]):
+    return osdep.menu_cmd(prompt, labels)
 
 
 def ask(prompt: str, entries) -> tuple[bool, str | None]:
-    """Show a menu. Returns (chosen, value); chosen is False on Esc."""
-    cmd = _menu_cmd(prompt)
-    if cmd is None:
-        raise RuntimeError("`meetrec pick` needs rofi or dmenu")
-    r = subprocess.run(cmd, input="\n".join(label for label, _ in entries),
-                       capture_output=True, text=True)
+    """Show a menu. Returns (chosen, value); chosen is False on Esc/Cancel."""
+    spec = _menu_cmd(prompt, [label for label, _ in entries])
+    if spec is None:
+        raise RuntimeError(osdep.MENU_HINT)
+    cmd, stdin = spec
+    r = subprocess.run(cmd, input=stdin, capture_output=True, text=True)
     sel = r.stdout.rstrip("\n")
     if r.returncode != 0 or not sel:
         return False, None
@@ -57,8 +55,8 @@ def run(reset: bool = False) -> int:
     if reset:
         mic, system = None, None
     else:
-        mics = [(n, d) for n, d in sources if not n.endswith(".monitor")]
-        mons = [(n, d) for n, d in sources if n.endswith(".monitor")]
+        mics = [(n, d) for n, d in sources if not audio.is_system_source(n)]
+        mons = [(n, d) for n, d in sources if audio.is_system_source(n)]
         ok, value = ask("Microphone", menu_entries(mics, choice["mic"]))
         mic = value if ok else choice["mic"]
         ok, value = ask("Output", menu_entries(mons, choice["system"]))

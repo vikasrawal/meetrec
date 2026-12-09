@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import audio, pipeline, status
+from . import audio, osdep, pipeline, status
 from .config import load
 from .meeting import Meeting, list_meetings
 
@@ -35,7 +35,8 @@ def cmd_record(cfg, args) -> int:
     m, rec = pipeline.start_recording(cfg, args.subject or "",
                                       mic=args.mic, system=args.system,
                                       record_system=False if args.no_system else None,
-                                      log=log, summary=False if args.no_summary else None)
+                                      log=log, summary=False if args.no_summary else None,
+                                      delete_files=args.delete_files or None)
     try:
         status.write("recording", name=m.name, start_ts=rec.started_at, pid=os.getpid())
         print(f"Recording '{m.name}'")
@@ -68,17 +69,19 @@ def cmd_record(cfg, args) -> int:
         status.write("processing", name=m.name, pid=os.getpid())
         print(f"Stopped after {int(rec.elapsed)} s. Processing…", flush=True)
         pipeline.stop_recording(m, rec, log=log)
-        return _process(cfg, m, _notes_arg(args), summary=False if args.no_summary else None)
+        return _process(cfg, m, _notes_arg(args), summary=False if args.no_summary else None,
+                        delete_files=args.delete_files or None)
     finally:
         if rec.running:
             rec.stop()
         status.clear()
 
 
-def _process(cfg, m: Meeting, notes_file: Path | None, summary: bool | None = None) -> int:
+def _process(cfg, m: Meeting, notes_file: Path | None, summary: bool | None = None,
+             delete_files: bool | None = None) -> int:
     try:
         meta = pipeline.process(cfg, m, notes_file, log=lambda s: print(s, flush=True),
-                                summary=summary)
+                                summary=summary, delete_files=delete_files)
     except Exception as e:  # noqa: BLE001 - report and keep files for a retry
         print(f"error: {e}", file=sys.stderr)
         print(f"Fix the problem and run: meetrec process {m.name}", file=sys.stderr)
@@ -91,10 +94,15 @@ def _process(cfg, m: Meeting, notes_file: Path | None, summary: bool | None = No
 
 def cmd_process(cfg, args) -> int:
     return _process(cfg, Meeting.from_arg(cfg, args.meeting), _notes_arg(args),
-                    summary=False if args.no_summary else None)
+                    summary=False if args.no_summary else None,
+                    delete_files=args.delete_files or None)
 
 
 def cmd_status(cfg, args) -> int:
+    if args.swiftbar:
+        exe = shutil.which("meetrec") or os.path.abspath(sys.argv[0])
+        print(status.swiftbar_text(cfg, status.read(), exe))
+        return 0
     fmt = status.polybar_text if args.polybar else status.plain_text
     if not args.follow:
         print(fmt(cfg, status.read()))
@@ -119,16 +127,21 @@ def cmd_toggle(cfg, args) -> int:
     if st["state"] == "processing":
         pipeline.notify("Meeting is still being processed", st.get("name", ""))
         return 0
+    flags = []
+    if args.notes:
+        flags += ["--notes", str(Path(args.notes).expanduser().resolve())]
+    if args.no_summary:
+        flags += ["--no-summary"]
+    if args.delete_files:
+        flags += ["--delete-files"]
+    if osdep.IS_MAC:
+        return _toggle_start_mac(flags)
     if not shutil.which("systemd-run"):
         print("error: `meetrec toggle` needs systemd-run (systemd user session)", file=sys.stderr)
         return 1
     exe = shutil.which("meetrec") or sys.argv[0]
     cmd = ["systemd-run", "--user", f"--unit={status.UNIT}", "--collect", "--quiet",
-           exe, "record"]
-    if args.notes:
-        cmd += ["--notes", str(Path(args.notes).expanduser().resolve())]
-    if args.no_summary:
-        cmd += ["--no-summary"]
+           exe, "record", *flags]
     r = subprocess.run(cmd)
     if r.returncode != 0:
         pipeline.notify("Could not start recording",
@@ -136,11 +149,33 @@ def cmd_toggle(cfg, args) -> int:
     return r.returncode
 
 
+MAC_LOG = Path.home() / "Library" / "Logs" / "meetrec" / "record.log"
+
+
+def _toggle_start_mac(flags: list[str]) -> int:
+    """macOS: run `meetrec record` as a detached background process.
+
+    It writes its pid to the status file; the next toggle stops it with SIGINT.
+    """
+    MAC_LOG.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [sys.executable, "-m", "meetrec.cli", "record", *flags]
+    try:
+        with open(MAC_LOG, "a") as log:
+            log.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} {' '.join(cmd)}\n")
+            log.flush()
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                             start_new_session=True)
+    except OSError as e:
+        pipeline.notify("Could not start recording", f"{e}; see {MAC_LOG}")
+        return 1
+    return 0
+
+
 def cmd_devices(cfg, args) -> int:
     print(f"default mic:    {audio.resolve_mic('default')}")
     print(f"default system: {audio.resolve_system('default')}\n")
     for name, desc in audio.list_sources():
-        kind = "system" if name.endswith(".monitor") else "mic"
+        kind = "system" if audio.is_system_source(name) else "mic"
         print(f"{kind:6} {name}\n       {desc}")
     return 0
 
@@ -181,6 +216,8 @@ def _add_notes(p):
 def _add_no_summary(p):
     p.add_argument("--no-summary", action="store_true",
                    help="no LLM: put the transcript itself into the notes")
+    p.add_argument("--delete-files", action="store_true",
+                   help="delete the recording and meeting folder once the entry is in the notes")
 
 
 def main(argv=None) -> int:
@@ -211,6 +248,8 @@ def main(argv=None) -> int:
     s = sub.add_parser("status", help="show whether a recording is running")
     s.add_argument("--polybar", action="store_true", help="print polybar-formatted text")
     s.add_argument("--follow", action="store_true", help="print a new line every second")
+    s.add_argument("--swiftbar", action="store_true",
+                   help="print a SwiftBar (macOS menu bar) plugin's output")
 
     sub.add_parser("devices", help="list audio sources")
     sub.add_parser("list", help="list recorded meetings")

@@ -1,11 +1,12 @@
 """Record → transcribe → summarise → notes, with resumable stages."""
 import datetime as dt
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
-from . import audio, live, notes, summarise, transcribe
-from .config import APP, Config, notes_format_for
+from . import audio, live, notes, osdep, summarise, transcribe
+from .config import Config, notes_format_for
 from .meeting import Meeting
 
 STAGES = ["record", "transcribe", "summarise", "notes"]
@@ -17,7 +18,8 @@ def now_iso() -> str:
 
 def start_recording(cfg: Config, subject: str, mic: str | None = None,
                     system: str | None = None, record_system: bool | None = None,
-                    log=print, summary: bool | None = None):
+                    log=print, summary: bool | None = None,
+                    delete_files: bool | None = None):
     """Create the meeting and start recording. Returns (meeting, recorder).
 
     With live transcription on, `rec.live` is the LiveTranscriber; `log`
@@ -35,6 +37,8 @@ def start_recording(cfg: Config, subject: str, mic: str | None = None,
                   mic=mic_name, system=sys_name, exported=False)
     if summary is False:
         m.update_meta(summary=False)
+    if delete_files is not None:
+        m.update_meta(delete_files=bool(delete_files))
     rec = audio.Recorder(m.wav_path, mic_name, sys_name)
     rec.live = None
     if cfg.live_transcribe:
@@ -66,8 +70,35 @@ def wants_summary(cfg: Config, meta: dict) -> bool:
     return cfg.llm_provider != "none" and meta.get("summary", True) is not False
 
 
+def wants_delete(cfg: Config, meta: dict) -> bool:
+    """A per-meeting choice (flag or TUI) wins over the config default."""
+    if "delete_files" in meta:
+        return bool(meta["delete_files"])
+    return cfg.delete_files
+
+
+def delete_meeting_files(cfg: Config, m: Meeting, log=print):
+    """Delete the meeting's audio and its folder (after it is in the notes)."""
+    if "/" in m.name or m.name in ("", ".", ".."):
+        raise RuntimeError(f"refusing to delete files for meeting name {m.name!r}")
+    meetings = cfg.meetings_dir.resolve()
+    folder = m.dir.resolve()
+    if folder.parent != meetings or folder.name != m.name:
+        raise RuntimeError(f"refusing to delete {folder}: not a meeting folder in {meetings}")
+    audio_root = cfg.audio_dir.resolve()
+    for f in (m.opus_path, m.wav_path):
+        if f.exists():
+            if f.resolve().parent != audio_root:
+                raise RuntimeError(f"refusing to delete {f}: not in {audio_root}")
+            f.unlink()
+    if folder.exists():
+        shutil.rmtree(folder)
+    log("Deleted the recording and meeting folder")
+
+
 def process(cfg: Config, m: Meeting, notes_file: Path | None = None,
-            log=print, stage=lambda name, state: None, summary: bool | None = None):
+            log=print, stage=lambda name, state: None, summary: bool | None = None,
+            delete_files: bool | None = None):
     """Run the remaining stages. Each stage is skipped if already done.
 
     `notes_file` overrides the configured notes file; its format then
@@ -76,6 +107,8 @@ def process(cfg: Config, m: Meeting, notes_file: Path | None = None,
     """
     if summary is False:
         m.update_meta(summary=False)
+    if delete_files:
+        m.update_meta(delete_files=True)
     if notes_file is None:
         notes_file, fmt = cfg.notes_file, cfg.notes_format
     else:
@@ -131,33 +164,44 @@ def process(cfg: Config, m: Meeting, notes_file: Path | None = None,
 
     # --- notes --------------------------------------------------------------
     meta = m.read_meta()
+    delete = wants_delete(cfg, meta)
     if meta.get("exported"):
         stage("notes", "skipped")
+        # Only an explicit --delete-files (stored in meta) deletes the files of a
+        # meeting that is already in the notes, never the config default alone.
+        if meta.get("delete_files"):
+            log(f"Warning: the entry already in {meta.get('notes_file', 'the notes')} "
+                "still links to the files being deleted")
+            delete_meeting_files(cfg, m, log)
         return meta
     stage("notes", "running")
     start = dt.datetime.fromisoformat(meta["start"])
     end = dt.datetime.fromisoformat(meta["end"]) if meta.get("end") else start
-    audio_file = m.opus_path if m.opus_path.exists() else None
+    # No links to files that are about to be deleted.
+    transcript_link = None if delete else m.transcript_path
+    audio_file = m.opus_path if m.opus_path.exists() and not delete else None
     if use_llm:
         subject = meta.get("subject") or meta.get("llm_title") or m.name
-        entry = notes.build_entry(fmt, subject, start, end, m.transcript_path,
+        entry = notes.build_entry(fmt, subject, start, end, transcript_link,
                                   audio_file, m.summary_path.read_text())
     else:
         text = m.transcript_path.read_text()
         if not text.strip():
             raise RuntimeError("transcript is empty: nothing was recognised")
         subject = meta.get("subject") or f"Meeting {start:%H:%M}"
-        entry = notes.build_entry(fmt, subject, start, end, m.transcript_path,
+        entry = notes.build_entry(fmt, subject, start, end, transcript_link,
                                   audio_file, None, text)
     notes.append_entry(notes_file, entry, fmt)
     meta = m.update_meta(exported=True, notes_file=str(notes_file), title=subject)
     log(f"Added '{subject}' to {notes_file}")
     stage("notes", "done")
+    if delete:
+        delete_meeting_files(cfg, m, log)
     return meta
 
 
 def notify(summary: str, body: str = ""):
     try:
-        subprocess.run(["notify-send", "-a", APP, summary, body], timeout=5)
+        subprocess.run(osdep.notify_cmd(summary, body), timeout=5)
     except (OSError, subprocess.TimeoutExpired):
         pass

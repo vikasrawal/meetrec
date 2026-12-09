@@ -1,0 +1,175 @@
+#+TITLE: Testing meetrec on macOS
+#+STARTUP: showall
+
+Thank you for testing! meetrec's macOS support has been written without
+access to a Mac, so every step below is a real test. Please go through them
+in order, note what happened at each step, and send the results back (see
+the end).
+
+Recording people may require their consent where you live. For these
+tests, record only yourself, or a video playing on your machine.
+
+* 0. About your Mac
+Run and copy the output into your report:
+
+#+begin_src sh
+sw_vers; uname -m; python3 --version; ffmpeg -version | head -1
+#+end_src
+
+* 1. Install
+#+begin_src sh
+brew install ffmpeg pandoc pipx ollama
+brew services start ollama
+pipx ensurepath          # then open a new terminal
+pipx install git+https://github.com/OWNER/meetrec
+#+end_src
+
+*Report:* did =pipx install= succeed? If not, the full error (especially
+anything about =onnxruntime= or your Python version).
+
+* 2. Setup
+#+begin_src sh
+meetrec setup
+#+end_src
+
+Accept the defaults. It downloads the speech model (about 650 MB) and the
+summary model (about 3 GB).
+
+*Expected:* ✓ for ffmpeg (with AVFoundation input), a list of microphones,
+pandoc and Ollama; a ✗ for BlackHole is fine at this point.
+*Report:* the whole output.
+
+* 3. Devices
+#+begin_src sh
+meetrec devices
+#+end_src
+
+*Expected:* your microphones listed as =mic=.
+*Report:* the output. If it's empty or shows an error, also run
+=ffmpeg -f avfoundation -list_devices true -i ""= and send that.
+
+* 4. A one-minute microphone recording
+#+begin_src sh
+meetrec record "Mic test" --no-system --notes ~/meetrec-test.org
+#+end_src
+
+Talk for about a minute, then press Ctrl-C.
+
+*Expected:*
+- macOS asks for microphone permission for your terminal: allow it (if you
+  only allowed it now, stop with Ctrl-C and start again).
+- A level meter moves while you talk.
+- After Ctrl-C: "Transcript ready", "Summarising…", "Added 'Mic test' to
+  …".
+- =~/meetrec-test.org= has an entry with Summary, Key Decisions, Action
+  Items and Discussion Highlights headings.
+
+*Report:* the terminal output, whether the meter moved, and the entry.
+
+* 5. System audio with BlackHole
+Set up BlackHole as described under "macOS (experimental)" in the README
+(install, Multi-Output Device, choose it as sound output). Then:
+
+#+begin_src sh
+meetrec devices            # BlackHole 2ch should now say "system"
+meetrec record "System test" --notes ~/meetrec-test.org
+#+end_src
+
+Play a video with speech (e.g. a news clip) for a minute, say something
+yourself, then Ctrl-C.
+
+*Expected:* both meters move (=mic= and =sys=); the transcript contains
+both the video's words and yours; you could still hear the video.
+*Report:* the output and whether you heard the audio while recording.
+
+* 6. Live transcription
+During a 3-minute recording (step 5 again), open another terminal:
+
+#+begin_src sh
+cat ~/meetings/*system-test*/transcript.partial.txt
+#+end_src
+
+*Expected:* after about a minute, the text so far. After Ctrl-C the
+transcript is ready within seconds.
+*Report:* did the partial file appear? How long after Ctrl-C until
+"Transcript ready"?
+
+* 7. Speed
+*Report:* for the 3-minute recording, how long "Summarising…" took, and
+the output of =ollama ps= while it runs (look for "100% GPU").
+
+* 8. Terminal UI
+#+begin_src sh
+meetrec tui
+#+end_src
+
+Record a short meeting with the Record button, stop it, wait for
+processing. Try "Reprocess selected" on an old meeting. Quit with Ctrl-Q.
+
+*Report:* anything that looks wrong or crashes (a screenshot helps).
+
+* 9. Device picker
+#+begin_src sh
+meetrec pick
+#+end_src
+
+*Expected:* a macOS dialog "Microphone" with your devices, then one for
+"Output"; a notification confirms the choice. =meetrec status --swiftbar=
+now shows =+= in its first line; =meetrec pick --reset= brings back =*=.
+*Report:* did the dialogs and the notification appear?
+
+* 10. Background recording
+#+begin_src sh
+meetrec toggle --notes ~/meetrec-test.org     # starts
+meetrec status                                # "recording …"
+#+end_src
+
+Wait 30 seconds, then:
+
+#+begin_src sh
+meetrec toggle                                # stops
+meetrec status                                # "processing …", later "idle"
+tail -30 ~/Library/Logs/meetrec/record.log
+#+end_src
+
+*Expected:* a notification "Meeting added to notes" at the end.
+*Report:* the log and whether the notification appeared.
+
+* 11. Menu-bar button (SwiftBar)
+Install SwiftBar (=brew install swiftbar=), start it, choose a plugin
+folder, then:
+
+#+begin_src sh
+cp extras/swiftbar-meetrec.1s.sh "<plugin folder>/"   # from the project
+chmod +x "<plugin folder>/swiftbar-meetrec.1s.sh"
+#+end_src
+
+*Expected:* a microphone icon with =*= in the menu bar. Its menu has Start
+recording, Choose devices…, Open notes file. Start recording turns the
+icon into a filled microphone with a timer; Stop recording ends it.
+SwiftBar may ask for microphone permission on the first recording.
+*Report:* a screenshot of the icon and menu, and whether Start/Stop works.
+
+* 12. Options
+#+begin_src sh
+meetrec record "No LLM" --no-summary --notes ~/meetrec-test.org        # Ctrl-C after 30 s
+meetrec record "Delete" --delete-files --notes ~/meetrec-test.org      # Ctrl-C after 30 s
+meetrec list
+#+end_src
+
+*Expected:* the first entry contains a "Transcript" heading instead of
+minutes; the second entry has no file links, and "Delete" no longer
+appears in =meetrec list=.
+
+* Cleaning up
+#+begin_src sh
+rm ~/meetrec-test.org
+rm -r ~/meetings                     # only if you don't want to keep the test meetings
+pipx uninstall meetrec
+#+end_src
+
+* Sending results
+Please send, per step: ✓ worked / ✗ failed / – skipped, plus the outputs
+asked for. Errors are most useful with the complete terminal output.
+Open an issue at https://github.com/OWNER/meetrec/issues, or email them to
+the person who asked you to test.

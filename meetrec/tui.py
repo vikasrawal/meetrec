@@ -60,8 +60,9 @@ class MeetApp(App):
     # ---------------------------------------------------------------- layout
     def compose(self) -> ComposeResult:
         sources = audio.list_sources()
-        mics = [(d, n) for n, d in sources if not n.endswith(".monitor")]
-        mons = [(d, n) for n, d in sources if n.endswith(".monitor")]
+        mics = [(d, n) for n, d in sources if not audio.is_system_source(n)]
+        mons = [(d, n) for n, d in sources if audio.is_system_source(n)]
+        self._has_sys = bool(mons)
         # start on the devices chosen with `meetrec pick`, if any
         mic_default, sys_default, _ = audio.choose_devices(self.cfg, sources=sources)
         yield Header()
@@ -75,13 +76,19 @@ class MeetApp(App):
                 yield Select(mics, value=mic_default if any(v == mic_default for _, v in mics)
                              else Select.BLANK, id="mic", allow_blank=False)
             with Horizontal(classes="row"):
-                yield Checkbox("System", self.cfg.record_system, id="use-sys")
+                # No system-audio device (macOS without BlackHole): mic only.
+                yield Checkbox("System", self.cfg.record_system and bool(mons), id="use-sys",
+                               disabled=not mons)
                 yield Select(mons, value=sys_default if any(v == sys_default for _, v in mons)
-                             else Select.BLANK, id="sys", allow_blank=False)
+                             else Select.BLANK, id="sys", allow_blank=not mons,
+                             disabled=not mons)
             with Horizontal(classes="row"):
                 # Off: no LLM; the transcript itself goes into the notes.
                 yield Checkbox("Summary (LLM)", self.cfg.llm_provider != "none", id="use-llm",
                                disabled=self.cfg.llm_provider == "none")
+                # On: delete the recording and meeting folder once in the notes.
+                yield Checkbox("Delete files after adding to notes", self.cfg.delete_files,
+                               id="delete-files")
             with Horizontal(id="controls"):
                 yield Button("● Record", variant="success", id="toggle")
                 yield Static("00:00:00", id="timer")
@@ -139,8 +146,10 @@ class MeetApp(App):
                 progress=_level(sys_db) if self.rec.system else 0)
 
     def _set_inputs_enabled(self, enabled: bool):
-        for wid in ("#subject", "#mic", "#sys", "#use-sys", "#reprocess"):
+        for wid in ("#subject", "#mic", "#delete-files", "#reprocess"):
             self.query_one(wid).disabled = not enabled
+        for wid in ("#sys", "#use-sys"):
+            self.query_one(wid).disabled = not enabled or not self._has_sys
         self.query_one("#use-llm").disabled = not enabled or self.cfg.llm_provider == "none"
 
     # --------------------------------------------------------------- actions
@@ -155,6 +164,7 @@ class MeetApp(App):
         subject = self.query_one("#subject", Input).value
         use_sys = self.query_one("#use-sys", Checkbox).value
         use_llm = self.query_one("#use-llm", Checkbox).value
+        delete = self.query_one("#delete-files", Checkbox).value
         mic = self.query_one("#mic", Select).value
         mon = self.query_one("#sys", Select).value
         try:
@@ -163,7 +173,7 @@ class MeetApp(App):
                 mic=mic if isinstance(mic, str) else None,
                 system=mon if isinstance(mon, str) else None,
                 record_system=use_sys, log=self._thread_log,
-                summary=None if use_llm else False)
+                summary=None if use_llm else False, delete_files=delete)
         except Exception as e:  # noqa: BLE001
             self.log_line(f"[red]Could not start recording: {e}[/]")
             return

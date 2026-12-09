@@ -71,7 +71,7 @@ def test_pick_menu_selection(env, monkeypatch):
         def __init__(self, out):
             self.stdout, self.returncode = out, 0 if out else 1
 
-    monkeypatch.setattr(pick, "_menu_cmd", lambda p: ["menu"])
+    monkeypatch.setattr(pick, "_menu_cmd", lambda p, labels: (["menu"], ""))
     monkeypatch.setattr(pick.subprocess, "run", lambda *a, **k: R(next(replies)))
     monkeypatch.setattr(pick, "notify", lambda *a: None)
     audio.save_choice(None, "out.usb.monitor")

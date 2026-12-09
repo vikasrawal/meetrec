@@ -4,8 +4,10 @@
 * What it is
 =meetrec= records a meeting on your Linux desktop, transcribes it, writes
 minutes with a local language model, and appends them to your notes, either
-an org-mode file or a Markdown file. Everything runs on your own machine: no
-audio, transcript or summary is sent anywhere.
+an org-mode file or a Markdown file. By default everything runs on your own
+machine: no audio, transcript or summary is sent anywhere (unless you choose
+a hosted model, see [[*Using a hosted model (OpenAI-compatible API)][Using a hosted model]]). macOS support is
+experimental: see [[*macOS (experimental)][macOS (experimental)]].
 
 #+begin_example
   record ──────► transcribe ─────► summarise ─────► notes
@@ -19,9 +21,10 @@ audio, transcript or summary is sent anywhere.
 - *Transcribes on the CPU* with NVIDIA's Parakeet TDT 0.6B v3, which covers
   English and 24 other European languages. An hour of audio takes a few
   minutes on a recent laptop.
-- *Writes minutes* (Summary, Key Decisions, an Action Items table,
-  Discussion Highlights) with any model you run in Ollama, and titles the
-  meeting if you didn't.
+- *Writes minutes* (Summary, Key Decisions, Action Items, Discussion
+  Highlights, each item its own heading) with any model you run in Ollama,
+  and titles the meeting if you didn't. Or, without an LLM, files the
+  transcript itself.
 - *Appends one entry per meeting* to your notes, linking to the transcript
   and the compressed recording.
 - *Has three ways to drive it:* a command line, a terminal UI, and a
@@ -101,7 +104,7 @@ All commands read the [[*Configuration][configuration]] first.
 ** =meetrec= / =meetrec tui [--notes FILE]=
 Opens the [[*Terminal UI][terminal UI]].
 
-** =meetrec record [SUBJECT] [--mic MIC] [--system SYSTEM] [--no-system] [--notes FILE] [--no-summary]=
+** =meetrec record [SUBJECT] [--mic MIC] [--system SYSTEM] [--no-system] [--notes FILE] [--no-summary] [--delete-files]=
 Records until you press =Ctrl-C=, showing a timer and level bars. It then
 transcribes, summarises and appends the entry.
 
@@ -113,8 +116,9 @@ transcribes, summarises and appends the entry.
 | =--no-system=     | Record the microphone only, for in-room meetings. Default: =audio.record_system=.              |
 | =--notes FILE=    | Append to this file instead of =notes_file=. =.md= means Markdown, anything else org.          |
 | =--no-summary=    | No LLM for this meeting: the transcript itself goes into the notes.                            |
+| =--delete-files=  | Once the entry is in the notes, delete the recording and the meeting folder. Default: =delete_files=. |
 
-** =meetrec toggle [--notes FILE] [--no-summary]=
+** =meetrec toggle [--notes FILE] [--no-summary] [--delete-files]=
 Starts a background recording or stops the running one, so you can bind it
 to a key or a status-bar button (see =extras/=).
 - *Idle:* starts =meetrec record= (no subject) as the systemd user unit
@@ -128,7 +132,7 @@ Prints =idle=, =recording <name> <mm:ss>= or =processing <name>=.
 line every second (polybar's =tail = true=). Only one recording can run at
 a time.
 
-** =meetrec process MEETING [--notes FILE] [--no-summary]=
+** =meetrec process MEETING [--notes FILE] [--no-summary] [--delete-files]=
 Runs whatever stages of a meeting are not done yet: after a failure, or after
 deleting an output to redo it. =MEETING= is a name from =meetrec list= or a
 meeting folder. See [[*Failures and reruns][Failures and reruns]]. =--no-summary= skips the LLM for
@@ -218,6 +222,7 @@ notes_file   = "~/meetings/meetings.org"
 # notes_format = "org"          # or "markdown"; default: from the extension
 meetings_dir = "~/meetings"
 audio_dir    = "~/meetings/audio"
+delete_files = false
 
 [audio]
 mic           = "default"
@@ -260,6 +265,7 @@ marker_custom_color  = "#e0a040"
 | =notes_format=            | =org= or =markdown=. If unset, =.md=/=.markdown= means Markdown, anything else org                          |
 | =meetings_dir=            | One folder per meeting: transcript, summary, metadata                                                     |
 | =audio_dir=               | Recordings: =<name>.wav= while recording, =<name>.opus= afterwards                                         |
+| =delete_files=            | Delete the recording and meeting folder once the entry is in the notes (see [[*Files][Files]])                   |
 | =audio.mic=               | Microphone; =default= is the current default source                                                       |
 | =audio.system=            | System audio; =default= is the monitor of the current default output                                       |
 | =audio.record_system=     | Record system audio by default (=--no-system= turns it off for one recording)                             |
@@ -298,7 +304,18 @@ name that is already taken gets =-2=, =-3=, ….
 | =~/.local/state/meetrec/status.json=   | Recording state for =status= and =toggle=             |
 
 =meta.json= fields: =subject=, =llm_title=, =start=, =end=, =duration_s=,
-=mic=, =system=, =exported= (=true= once appended) and =notes_file=.
+=mic=, =system=, =exported= (=true= once appended), =notes_file=, =title=,
+and the per-meeting choices =summary= and =delete_files=.
+
+*Keeping only the notes:* with =--delete-files= (or =delete_files = true=,
+or the TUI checkbox), the recording and the whole meeting folder are deleted
+once the entry has been added to the notes. Such entries have no transcript
+or audio links, and the meeting no longer appears in =meetrec list=. If
+processing fails, nothing is deleted, so you can fix the problem and run
+=meetrec process <name>= again; the choice is remembered. A per-meeting
+choice wins over the config default. For a meeting that is already in the
+notes, only an explicit =--delete-files= deletes its files (the existing
+entry then still links to them).
 
 * Notes formats
 ** Org
@@ -427,6 +444,53 @@ environment (=~/.config/environment.d/=).
 Run =meetrec setup= afterwards: it checks the key, the model and a test
 request. Hosted services charge per use; summarising a one-hour meeting is a
 small request, but check your provider's prices.
+
+* macOS (experimental)
+macOS support is new and *has not been tested on a Mac yet*. Please try it
+and report back (see =TESTING-macOS.org= in the project).
+
+Install with [[https://brew.sh][Homebrew]]:
+
+#+begin_src sh
+brew install ffmpeg pandoc pipx ollama
+brew services start ollama
+pipx install git+https://github.com/OWNER/meetrec
+meetrec setup
+#+end_src
+
+*Microphone permission:* the first recording makes macOS ask whether your
+terminal (or SwiftBar) may use the microphone. Allow it; if you said no,
+change it in System Settings → Privacy & Security → Microphone.
+
+*System audio (the other participants):* macOS has no built-in way to record
+what is playing. meetrec uses the free [[https://existential.audio/blackhole/][BlackHole]] loopback device:
+
+1. =brew install blackhole-2ch= (log out and in, or restart, if it doesn't
+   appear).
+2. Open /Audio MIDI Setup/, click =+= → /Create Multi-Output Device/, and
+   tick your speakers or headphones *and* /BlackHole 2ch/ (speakers first,
+   so they are the clock source).
+3. Choose that Multi-Output Device as the sound output (System Settings →
+   Sound, or ⌥-click the volume icon) while you are in a meeting.
+
+meetrec records /BlackHole 2ch/ as system audio automatically (=meetrec
+devices= shows it as =system=). Without BlackHole it records the microphone
+only and says so.
+
+*Menu-bar button:* install [[https://swiftbar.app][SwiftBar]] (=brew install swiftbar=) and copy
+=extras/swiftbar-meetrec.1s.sh= into its plugin folder. It shows the icon,
+marker and timer, with Start/Stop, Choose devices… and Open notes file in its
+menu. =meetrec toggle= starts recordings in the background; their log is
+=~/Library/Logs/meetrec/record.log=.
+
+*Differences from Linux:*
+- Device names are macOS device names (e.g. "MacBook Pro Microphone");
+  =default= means the current default input.
+- =meetrec pick= shows a macOS "choose from list" dialog; notifications use
+  the macOS notification centre.
+- Ollama uses the Apple GPU (Metal) out of the box.
+- An API key in a shell variable isn't seen by SwiftBar: use =api_key_file=
+  or =api_key_cmd=.
 
 * Changing the summary model
 To get a newer version of the model you already use, pull it again:

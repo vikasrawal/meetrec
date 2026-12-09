@@ -43,9 +43,15 @@ meetings_dir = "~/meetings"
 # Recordings: <name>.wav while recording, <name>.opus afterwards.
 audio_dir = "~/meetings/audio"
 
+# Delete the recording and the meeting folder once the entry is in the notes
+# (also per meeting: --delete-files). The entry then has no file links.
+delete_files = false
+
 [audio]
 # "default" = the current PipeWire/Pulse default source, and the monitor of
-# the default output. `meetrec devices` lists exact names.
+# the default output. `meetrec devices` lists exact names. On macOS
+# (experimental): the default input, and a BlackHole/loopback device for
+# system audio; names are device names such as "MacBook Pro Microphone".
 mic = "default"
 system = "default"
 record_system = true
@@ -110,6 +116,7 @@ class Config:
     notes_format: str
     meetings_dir: Path
     audio_dir: Path
+    delete_files: bool
     mic: str
     system: str
     record_system: bool
@@ -178,6 +185,7 @@ def from_dict(user: dict) -> Config:
         notes_format=notes_format_for(notes, d.get("notes_format")),
         meetings_dir=_x(d["meetings_dir"]),
         audio_dir=_x(d["audio_dir"]),
+        delete_files=bool(d["delete_files"]),
         mic=a["mic"],
         system=a["system"],
         record_system=bool(a["record_system"]),

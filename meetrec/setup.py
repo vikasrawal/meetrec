@@ -7,6 +7,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from . import osdep
 from .config import DEFAULT_TOML, config_path, load, notes_format_for
 
 HINTS = {
@@ -19,6 +20,15 @@ HINTS = {
     "ollama": "see https://ollama.com/download (Arch: pacman -S ollama, or ollama-vulkan / "
               "ollama-cuda / ollama-rocm), then start it: systemctl enable --now ollama",
 }
+if osdep.IS_MAC:
+    HINTS = {
+        "ffmpeg": "brew install ffmpeg",
+        "pandoc": "brew install pandoc",
+        "ollama": "brew install ollama && brew services start ollama "
+                  "(or the app from https://ollama.com/download)",
+        "blackhole": "brew install blackhole-2ch, then set up a Multi-Output Device "
+                     "(see \"macOS\" in the README)",
+    }
 
 
 def _ok(msg):
@@ -31,13 +41,49 @@ def _bad(msg, hint=None):
         print(f"      {hint}")
 
 
-def _ffmpeg_has_pulse() -> bool:
+def _ffmpeg_has_input(fmt: str) -> bool:
     try:
         out = subprocess.run(["ffmpeg", "-hide_banner", "-devices"],
                              capture_output=True, text=True, timeout=10).stdout
     except (OSError, subprocess.TimeoutExpired):
         return False
-    return re.search(r"^\s*D\S*\s+pulse\b", out, re.M) is not None
+    return re.search(rf"^\s*D\S*\s+{fmt}\b", out, re.M) is not None
+
+
+def _ffmpeg_has_pulse() -> bool:
+    return _ffmpeg_has_input("pulse")
+
+
+def _check_audio_mac() -> bool:
+    """macOS: ffmpeg's AVFoundation input, and a loopback device for system audio."""
+    ok = True
+    if not shutil.which("ffmpeg"):
+        _bad("ffmpeg not found", HINTS["ffmpeg"])
+        return False
+    if _ffmpeg_has_input("avfoundation"):
+        _ok("ffmpeg (with AVFoundation input)")
+    else:
+        _bad("ffmpeg was built without the 'avfoundation' input device", HINTS["ffmpeg"])
+        ok = False
+    try:
+        sources = osdep.list_sources()
+    except OSError:
+        sources = []
+    mics = [n for n, _ in sources if not osdep.is_system_source(n)]
+    loop = [n for n, _ in sources if osdep.is_system_source(n)]
+    if mics:
+        _ok(f"microphones: {', '.join(mics)}")
+    else:
+        _bad("no microphone found (or no permission yet: allow microphone access "
+             "for your terminal in System Settings → Privacy & Security)")
+    if loop:
+        _ok(f"system audio via {loop[0]}")
+    else:
+        _bad("no BlackHole/loopback device: only the microphone will be recorded",
+             HINTS["blackhole"])
+    if shutil.which("osascript"):
+        _ok("osascript (notifications, device picker)")
+    return ok
 
 
 def check_api(cfg) -> bool:
@@ -75,10 +121,32 @@ def _ollama_tags(url: str):
         return None
 
 
+def _check_llm(cfg) -> bool:
+    if cfg.llm_provider == "none":
+        _ok("summaries off (provider = \"none\"): transcripts go into the notes")
+        return True
+    if cfg.llm_provider == "openai":
+        return check_api(cfg)
+    if _ollama_tags(cfg.ollama_url) is not None:
+        _ok(f"Ollama is running at {cfg.ollama_url}")
+        return True
+    _bad(f"Ollama is not reachable at {cfg.ollama_url}", HINTS["ollama"])
+    return False
+
+
 def check_dependencies(cfg) -> bool:
     """Print a checklist. Returns False if something required is missing."""
     print("Checking dependencies")
     ok = True
+    if osdep.IS_MAC:
+        ok = _check_audio_mac()
+        if cfg.notes_format == "org":
+            if shutil.which("pandoc"):
+                _ok("pandoc (needed for org notes)")
+            else:
+                _bad("pandoc not found (needed for org notes)", HINTS["pandoc"])
+                ok = False
+        return _check_llm(cfg) and ok
     if shutil.which("ffmpeg"):
         if _ffmpeg_has_pulse():
             _ok("ffmpeg (with PulseAudio/PipeWire input)")
@@ -100,15 +168,7 @@ def check_dependencies(cfg) -> bool:
         else:
             _bad("pandoc not found (needed for org notes)", HINTS["pandoc"])
             ok = False
-    if cfg.llm_provider == "none":
-        _ok("summaries off (provider = \"none\"): transcripts go into the notes")
-    elif cfg.llm_provider == "openai":
-        ok = check_api(cfg) and ok
-    elif _ollama_tags(cfg.ollama_url) is not None:
-        _ok(f"Ollama is running at {cfg.ollama_url}")
-    else:
-        _bad(f"Ollama is not reachable at {cfg.ollama_url}", HINTS["ollama"])
-        ok = False
+    ok = _check_llm(cfg) and ok
     for tool, purpose in (("notify-send", "desktop notifications"),
                           ("systemd-run", "`meetrec toggle` / status-bar button")):
         if shutil.which(tool):
@@ -255,6 +315,7 @@ def run(assume_yes: bool = False, force: bool = False, models: bool = True) -> i
     print("  meetrec record \"Title\"   record in this terminal, Ctrl-C to stop")
     print("  meetrec tui              terminal UI")
     print("  meetrec toggle           start/stop in the background (bind to a key or bar button;")
-    print("                           see extras/ in the project for polybar and i3 snippets)")
+    print("                           see extras/ in the project for "
+          + ("the SwiftBar plugin)" if osdep.IS_MAC else "polybar and i3 snippets)"))
     print(f"  config: {config_path()}")
     return 0 if ok else 1
