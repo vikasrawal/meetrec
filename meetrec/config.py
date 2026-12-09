@@ -87,6 +87,9 @@ model = "{DEFAULT_MODEL}"
 num_ctx = 32768
 # Transcripts longer than this many characters are summarised in parts.
 chunk_chars = 60000
+# Language of the minutes: "" = the language of the meeting, or a fixed one
+# such as "English" or "German" (section headings stay in English).
+language = ""
 # Optional file with your own minutes instructions. It replaces the built-in
 # section layout (useful for other languages or formats).
 prompt_file = ""
@@ -136,6 +139,7 @@ class Config:
     num_ctx: int
     chunk_chars: int
     prompt_file: Path | None
+    summary_language: str
     bar_style: str
     bar_icon: str
     bar_idle: str
@@ -205,6 +209,7 @@ def from_dict(user: dict) -> Config:
         num_ctx=int(s["num_ctx"]),
         chunk_chars=int(s["chunk_chars"]),
         prompt_file=_x(s["prompt_file"]),
+        summary_language=str(s["language"]).strip(),
         bar_style=b["style"] if b["style"] in ("full", "discreet") else "full",
         bar_icon=b["icon"],
         bar_idle=b["idle_color"],

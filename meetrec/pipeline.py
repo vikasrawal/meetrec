@@ -19,7 +19,7 @@ def now_iso() -> str:
 def start_recording(cfg: Config, subject: str, mic: str | None = None,
                     system: str | None = None, record_system: bool | None = None,
                     log=print, summary: bool | None = None,
-                    delete_files: bool | None = None):
+                    delete_files: bool | None = None, language: str | None = None):
     """Create the meeting and start recording. Returns (meeting, recorder).
 
     With live transcription on, `rec.live` is the LiveTranscriber; `log`
@@ -39,6 +39,8 @@ def start_recording(cfg: Config, subject: str, mic: str | None = None,
         m.update_meta(summary=False)
     if delete_files is not None:
         m.update_meta(delete_files=bool(delete_files))
+    if language is not None:
+        m.update_meta(language=language.strip())
     rec = audio.Recorder(m.wav_path, mic_name, sys_name)
     rec.live = None
     if cfg.live_transcribe:
@@ -98,7 +100,7 @@ def delete_meeting_files(cfg: Config, m: Meeting, log=print):
 
 def process(cfg: Config, m: Meeting, notes_file: Path | None = None,
             log=print, stage=lambda name, state: None, summary: bool | None = None,
-            delete_files: bool | None = None):
+            delete_files: bool | None = None, language: str | None = None):
     """Run the remaining stages. Each stage is skipped if already done.
 
     `notes_file` overrides the configured notes file; its format then
@@ -109,6 +111,8 @@ def process(cfg: Config, m: Meeting, notes_file: Path | None = None,
         m.update_meta(summary=False)
     if delete_files:
         m.update_meta(delete_files=True)
+    if language is not None:
+        m.update_meta(language=language.strip())
     if notes_file is None:
         notes_file, fmt = cfg.notes_file, cfg.notes_format
     else:
@@ -152,7 +156,8 @@ def process(cfg: Config, m: Meeting, notes_file: Path | None = None,
         text = m.transcript_path.read_text()
         if not text.strip():
             raise RuntimeError("transcript is empty: nothing was recognised")
-        title, md = summarise.summarise(cfg, text, want_title=not meta.get("subject"), log=log)
+        title, md = summarise.summarise(cfg, text, want_title=not meta.get("subject"), log=log,
+                                        language=meta.get("language"))
         if title:
             meta = m.update_meta(llm_title=title)
             log(f"Title: {title}")

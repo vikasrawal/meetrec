@@ -65,7 +65,7 @@ def meeting(tmp_path, monkeypatch):
 
     calls = []
 
-    def fake_summarise(cfg, text, want_title, log):
+    def fake_summarise(cfg, text, want_title, log, language=None):
         calls.append(text)
         return "LLM title", "**Summary**\nShort."
     monkeypatch.setattr(summarise, "summarise", fake_summarise)

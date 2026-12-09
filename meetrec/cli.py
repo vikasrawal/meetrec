@@ -36,7 +36,8 @@ def cmd_record(cfg, args) -> int:
                                       mic=args.mic, system=args.system,
                                       record_system=False if args.no_system else None,
                                       log=log, summary=False if args.no_summary else None,
-                                      delete_files=args.delete_files or None)
+                                      delete_files=args.delete_files or None,
+                                      language=args.language)
     try:
         status.write("recording", name=m.name, start_ts=rec.started_at, pid=os.getpid())
         print(f"Recording '{m.name}'")
@@ -70,7 +71,7 @@ def cmd_record(cfg, args) -> int:
         print(f"Stopped after {int(rec.elapsed)} s. Processing…", flush=True)
         pipeline.stop_recording(m, rec, log=log)
         return _process(cfg, m, _notes_arg(args), summary=False if args.no_summary else None,
-                        delete_files=args.delete_files or None)
+                        delete_files=args.delete_files or None, language=args.language)
     finally:
         if rec.running:
             rec.stop()
@@ -78,10 +79,10 @@ def cmd_record(cfg, args) -> int:
 
 
 def _process(cfg, m: Meeting, notes_file: Path | None, summary: bool | None = None,
-             delete_files: bool | None = None) -> int:
+             delete_files: bool | None = None, language: str | None = None) -> int:
     try:
         meta = pipeline.process(cfg, m, notes_file, log=lambda s: print(s, flush=True),
-                                summary=summary, delete_files=delete_files)
+                                summary=summary, delete_files=delete_files, language=language)
     except Exception as e:  # noqa: BLE001 - report and keep files for a retry
         print(f"error: {e}", file=sys.stderr)
         print(f"Fix the problem and run: meetrec process {m.name}", file=sys.stderr)
@@ -95,7 +96,7 @@ def _process(cfg, m: Meeting, notes_file: Path | None, summary: bool | None = No
 def cmd_process(cfg, args) -> int:
     return _process(cfg, Meeting.from_arg(cfg, args.meeting), _notes_arg(args),
                     summary=False if args.no_summary else None,
-                    delete_files=args.delete_files or None)
+                    delete_files=args.delete_files or None, language=args.language)
 
 
 def cmd_status(cfg, args) -> int:
@@ -134,6 +135,8 @@ def cmd_toggle(cfg, args) -> int:
         flags += ["--no-summary"]
     if args.delete_files:
         flags += ["--delete-files"]
+    if args.language:
+        flags += ["--language", args.language]
     if osdep.IS_MAC:
         return _toggle_start_mac(flags)
     if not shutil.which("systemd-run"):
@@ -218,6 +221,9 @@ def _add_no_summary(p):
                    help="no LLM: put the transcript itself into the notes")
     p.add_argument("--delete-files", action="store_true",
                    help="delete the recording and meeting folder once the entry is in the notes")
+    p.add_argument("--language", metavar="LANG",
+                   help='language of the minutes, e.g. "English" (default: summarise.language, '
+                        "else the language of the meeting)")
 
 
 def main(argv=None) -> int:

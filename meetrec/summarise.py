@@ -14,7 +14,7 @@ from .config import Config
 SYSTEM = """You are an assistant that writes concise, accurate meeting minutes \
 from a raw speech-to-text transcript. The transcript may contain recognition \
 errors and has no speaker labels. Only state what the transcript supports; do \
-not invent names, dates or decisions. Write in the language of the meeting."""
+not invent names, dates or decisions. {language_rule}"""
 
 FORMAT = """Write the minutes in GitHub-flavoured Markdown with exactly these \
 sections, in this order, each introduced by a bold label on its own line:
@@ -220,9 +220,27 @@ def minutes_format(cfg: Config) -> str:
     return FORMAT
 
 
-def summarise(cfg: Config, transcript: str, want_title: bool, log=print):
-    """Return (title or None, markdown summary)."""
+def language_rule(language: str) -> str:
+    if not language:
+        return "Write in the language of the meeting."
+    return f"Write the minutes in {language}, whatever the language of the meeting."
+
+
+KEEP_LABELS = ("Keep the section labels and the table's column names exactly as given "
+               "above, in English.")
+
+
+def summarise(cfg: Config, transcript: str, want_title: bool, log=print,
+              language: str | None = None):
+    """Return (title or None, markdown summary).
+
+    `language` (else cfg.summary_language): "" = the meeting's own language.
+    """
+    lang = (cfg.summary_language if language is None else language).strip()
+    system = SYSTEM.format(language_rule=language_rule(lang))
     instructions = (TITLE + "\n\n" if want_title else "") + minutes_format(cfg)
+    if lang:
+        instructions += "\n\n" + KEEP_LABELS
     log(f"Summary model: {describe(cfg)}")
     if len(transcript) <= cfg.chunk_chars:
         log("Summarising…")
@@ -233,7 +251,7 @@ def summarise(cfg: Config, transcript: str, want_title: bool, log=print):
         for i, part in enumerate(parts, 1):
             log(f"Summarising part {i}/{len(parts)}…")
             notes.append(_chat(cfg, [
-                {"role": "system", "content": SYSTEM},
+                {"role": "system", "content": system},
                 {"role": "user", "content": CHUNK_PROMPT.format(i=i, n=len(parts), text=part)},
             ]))
         log("Combining notes…")
@@ -241,7 +259,7 @@ def summarise(cfg: Config, transcript: str, want_title: bool, log=print):
             f"--- Part {i} ---\n{n}" for i, n in enumerate(notes, 1))
 
     out = _chat(cfg, [
-        {"role": "system", "content": SYSTEM},
+        {"role": "system", "content": system},
         {"role": "user", "content": f"{source}\n\n{instructions}"},
     ])
 

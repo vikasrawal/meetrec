@@ -104,7 +104,7 @@ All commands read the [[*Configuration][configuration]] first.
 ** =meetrec= / =meetrec tui [--notes FILE]=
 Opens the [[*Terminal UI][terminal UI]].
 
-** =meetrec record [SUBJECT] [--mic MIC] [--system SYSTEM] [--no-system] [--notes FILE] [--no-summary] [--delete-files]=
+** =meetrec record [SUBJECT] [--mic MIC] [--system SYSTEM] [--no-system] [--notes FILE] [--no-summary] [--delete-files] [--language LANG]=
 Records until you press =Ctrl-C=, showing a timer and level bars. It then
 transcribes, summarises and appends the entry.
 
@@ -117,8 +117,9 @@ transcribes, summarises and appends the entry.
 | =--notes FILE=    | Append to this file instead of =notes_file=. =.md= means Markdown, anything else org.          |
 | =--no-summary=    | No LLM for this meeting: the transcript itself goes into the notes.                            |
 | =--delete-files=  | Once the entry is in the notes, delete the recording and the meeting folder. Default: =delete_files=. |
+| =--language LANG= | Write the minutes in this language, e.g. =English=. Default: =summarise.language=, else the meeting's own. |
 
-** =meetrec toggle [--notes FILE] [--no-summary] [--delete-files]=
+** =meetrec toggle [--notes FILE] [--no-summary] [--delete-files] [--language LANG]=
 Starts a background recording or stops the running one, so you can bind it
 to a key or a status-bar button (see =extras/=).
 - *Idle:* starts =meetrec record= (no subject) as the systemd user unit
@@ -132,11 +133,13 @@ Prints =idle=, =recording <name> <mm:ss>= or =processing <name>=.
 line every second (polybar's =tail = true=). Only one recording can run at
 a time.
 
-** =meetrec process MEETING [--notes FILE] [--no-summary] [--delete-files]=
+** =meetrec process MEETING [--notes FILE] [--no-summary] [--delete-files] [--language LANG]=
 Runs whatever stages of a meeting are not done yet: after a failure, or after
 deleting an output to redo it. =MEETING= is a name from =meetrec list= or a
 meeting folder. See [[*Failures and reruns][Failures and reruns]]. =--no-summary= skips the LLM for
-this meeting (remembered for later reruns).
+this meeting (remembered for later reruns); =--language= sets the language
+of its minutes (to redo existing minutes in another language, delete the
+meeting's =summary.md= first).
 
 ** =meetrec devices=
 Lists audio sources and shows what =default= resolves to. =mic= entries are
@@ -282,6 +285,7 @@ marker_custom_color  = "#e0a040"
 | =summarise.model=         | Ollama model or the API provider's model name. Larger models write better minutes                          |
 | =summarise.num_ctx=       | Context window sent to Ollama (Ollama only)                                                               |
 | =summarise.chunk_chars=   | Longer transcripts (about 1.5 hours at the default) are summarised in parts, then combined                |
+| =summarise.language=      | Language of the minutes: =""= (default) for the language of the meeting, or e.g. ="English"=. Section headings stay in English |
 | =summarise.prompt_file=   | Your own minutes instructions, replacing the built-in layout (e.g. other sections or a fixed language)     |
 | =statusbar.style=         | =full= (dot, timer, "summarising…") or =discreet= (icon colour and a small timer only)                    |
 | =statusbar.*=             | Icon and colours for =meetrec status --polybar=                                                           |
@@ -549,7 +553,7 @@ After an error, fix the cause and run =meetrec process <name>= (or
 | =transcript is empty: nothing was recognised= | Wrong or muted microphone; watch the level bars                                    |
 | =Got invalid dimensions … Expected: 128=   | A local =model_dir= without =config.json=; empty =model_dir= to use the download     |
 | =meetrec toggle= does nothing              | It needs a systemd user session; use =meetrec record= in a terminal instead           |
-| Minutes in the wrong language or layout    | Use a larger model, or set =summarise.prompt_file=                                    |
+| Minutes in the wrong language or layout    | Set =summarise.language= (or =--language=), use a larger model, or set =summarise.prompt_file= |
 | Summaries are slow; =ollama ps= says =100% CPU= | Ollama ignores integrated GPUs by default. See [[*Using an integrated GPU][Using an integrated GPU]] |
 
 ** Using an integrated GPU

@@ -14,7 +14,7 @@ TRANSCRIPT = "[00:00] Hello there.\n[00:05] Second line.\n"
 @pytest.fixture
 def make(tmp_path, monkeypatch):
     monkeypatch.setattr(summarise, "summarise",
-                        lambda cfg, text, want_title, log: ("Title", "**Summary**\nShort."))
+                        lambda cfg, text, want_title, log, language=None: ("Title", "**Summary**\nShort."))
 
     def make(delete_default=False, notes_name="notes.org", meta_extra=None, provider="none"):
         cfg = config.from_dict({

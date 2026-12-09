@@ -84,7 +84,7 @@ def test_toggle_mac_starts_detached(mac, monkeypatch, tmp_path):
             calls.append((cmd, kw))
     monkeypatch.setattr(cli.subprocess, "Popen", FakePopen)
     monkeypatch.setattr(cli, "MAC_LOG", tmp_path / "logs" / "record.log")
-    args = types.SimpleNamespace(notes=None, no_summary=True, delete_files=False)
+    args = types.SimpleNamespace(notes=None, no_summary=True, delete_files=False, language=None)
     assert cli.cmd_toggle(config.from_dict({}), args) == 0
     cmd, kw = calls[0]
     assert cmd[1:] == ["-m", "meetrec.cli", "record", "--no-summary"]
@@ -97,7 +97,7 @@ def test_toggle_mac_stops_with_sigint(mac, monkeypatch):
     sent = []
     monkeypatch.setattr(cli.os, "kill", lambda pid, sig: sent.append((pid, sig)))
     monkeypatch.setattr(status, "pid_alive", lambda pid: True)
-    args = types.SimpleNamespace(notes=None, no_summary=False, delete_files=False)
+    args = types.SimpleNamespace(notes=None, no_summary=False, delete_files=False, language=None)
     assert cli.cmd_toggle(config.from_dict({}), args) == 0
     assert sent == [(os.getpid(), cli.signal.SIGINT)]
 
